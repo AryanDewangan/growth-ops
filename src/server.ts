@@ -380,7 +380,7 @@ route("POST", "/api/inbox/loop-test", async (req) => {
   const companyId = c ? c.id : insert("companies", { name: "Inbox test", domain: LOOP_DOMAIN, website: `https://${LOOP_DOMAIN}`, origin: "loop_test", status: "email_sent", description: "Internal test record: a test conversation with your own inbox" });
   // Each test starts as a fresh conversation: "email sent, waiting for a reply".
   run("UPDATE companies SET status='email_sent', name='Inbox test' WHERE id=?", [companyId]);
-  run("UPDATE meetings SET status='cancelled' WHERE company_id=? AND status IN ('proposing','awaiting_prospect','confirming')", [companyId]);
+  run("UPDATE meetings SET status='cancelled', notes='Cancelled: a new test conversation was started', updated_at=datetime('now') WHERE company_id=? AND status IN ('proposing','awaiting_prospect','confirming')", [companyId]);
   run("UPDATE threads SET state='closed' WHERE company_id=?", [companyId]);
   // One test contact per address, so an earlier test conversation keeps answering the address it started with.
   const ct = get<any>("SELECT id FROM contacts WHERE company_id=? AND lower(email)=?", [companyId, to]);
@@ -403,7 +403,7 @@ route("POST", "/api/messages/:id/resolve", async (req) => {
 
 // ---------- meetings & calendar ----------
 route("GET", "/api/meetings", () =>
-  all<any>("SELECT m.*, c.name company_name, ct.full_name contact_name, ct.email contact_email FROM meetings m JOIN companies c ON c.id=m.company_id LEFT JOIN contacts ct ON ct.id=m.contact_id ORDER BY COALESCE(m.start_utc, m.created_at) DESC").map((m) => ({
+  all<any>("SELECT m.*, c.name company_name, c.origin company_origin, ct.full_name contact_name, ct.email contact_email FROM meetings m JOIN companies c ON c.id=m.company_id LEFT JOIN contacts ct ON ct.id=m.contact_id ORDER BY COALESCE(m.start_utc, m.created_at) DESC").map((m) => ({
     ...m,
     when: m.start_utc ? formatIst(m.start_utc) : null,
     proposed_slots: parseJSON(m.proposed_slots, []).map((s: string) => ({ iso: s, label: formatIst(s) })),

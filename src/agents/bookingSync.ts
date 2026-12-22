@@ -71,7 +71,8 @@ export async function syncBookedMeetings(): Promise<{ booked: number; cancelled:
     const cancelled = ["cancelled", "invalid", "noshow"].includes(a.status);
     if (known) {
       if (cancelled && known.status === "booked") {
-        run("UPDATE meetings SET status='cancelled', updated_at=datetime('now') WHERE id=?", [known.id]);
+        run("UPDATE meetings SET status='cancelled', notes='Cancelled on the HighLevel calendar', updated_at=datetime('now') WHERE id=?", [known.id]);
+        run("DELETE FROM calendar_events WHERE meeting_id=?", [known.id]);
         setStatus(known.company_id, "meeting_scheduling", "scheduling_agent", `The meeting was cancelled on the HighLevel calendar (${formatIst(a.start)})`, { force: true });
         out.cancelled++;
       }
@@ -90,6 +91,9 @@ export async function syncBookedMeetings(): Promise<{ booked: number; cancelled:
     run("UPDATE meetings SET status='booked', start_utc=?, end_utc=?, external_event_id=?, notes=?, updated_at=datetime('now') WHERE id=?", [
       a.start, a.end, a.id, `Booked by the prospect through the HighLevel booking link (matched by ${m.how})`, m.meetingId,
     ]);
+    const co = get<any>("SELECT name FROM companies WHERE id=?", [m.companyId]);
+    run("DELETE FROM calendar_events WHERE meeting_id=?", [m.meetingId]);
+    insert("calendar_events", { title: `Sprinto intro call: ${co?.name || "prospect"}`, kind: "intro_call", start_utc: a.start, end_utc: a.end, attendees: email ? [email] : [], description: "Booked by the prospect on the HighLevel booking page", meeting_id: m.meetingId, external_id: a.id, provider: "highlevel" });
     setStatus(m.companyId, "meeting_booked", "scheduling_agent", `Booked through the HighLevel booking link: ${formatIst(a.start)}${email ? ` by ${email}` : ""}`, { force: true });
     log("scheduling_agent", `Meeting booked through the HighLevel booking link: ${formatIst(a.start)} (matched by ${m.how})`, { companyId: m.companyId });
     out.booked++;

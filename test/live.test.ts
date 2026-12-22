@@ -60,3 +60,28 @@ test("counters include test conversations (what Conversations shows) and say how
   assert.deepEqual(c.fromTests, { emailsSent: 1, replies: 1, meetingsBooked: 0 });
   assert.equal(c.repliesTimed, before.repliesTimed + 1);
 });
+
+test("disagreement counts only drafts you reviewed; the action log shows tests but not request errors; cancelled meetings say why", () => {
+  const co = insert("companies", { name: "Dz Co", domain: "dz.example", website: "https://dz.example", status: "email_sent" });
+  const t = insert("companies", { name: "Inbox test", domain: "loop.example", website: "https://loop.example", status: "email_sent", origin: "loop_test" });
+  const base = { kind: "initial", subject: "s", subject_original: "s", body_original: "one two three four", company_id: co };
+  insert("drafts", { ...base, body: "one two three four", status: "sent", approved_by: "growth_lead" }); // as written: 0
+  insert("drafts", { ...base, body: "x", status: "rejected" }); // 100
+  insert("drafts", { ...base, kind: "followup", body: "auto", status: "sent", approved_by: "system" }); // not reviewed: ignored
+  insert("drafts", { ...base, company_id: t, kind: "scheduling", body: "one two three four", status: "sent", approved_by: "growth_lead" }); // test, as written
+  const before = liveView().disagreement;
+  assert.equal(before.rejected >= 1, true);
+  assert.ok(!before.recent.some((r: any) => r.kind === "followup" && r.company_name === "Dz Co"), "auto-sent emails are not counted");
+  assert.ok(before.recent.some((r: any) => r.isTest), "reviewed test drafts are counted and flagged");
+  assert.ok(before.fromTests >= 1);
+
+  insert("agent_log", { agent: "reply_agent", company_id: t, message: "Reply classified as interested (high, groq)" });
+  insert("agent_log", { agent: "orchestrator", message: "API GET /api/live failed: Connection terminated" });
+  insert("agent_log", { agent: "reply_agent", company_id: t, message: "groq usage" });
+  const acts = liveView().actions;
+  assert.ok(acts.some((a: any) => a.isTest && /classified as interested/.test(a.message)));
+  assert.ok(!acts.some((a: any) => /^API /.test(a.message) || a.message === "groq usage"));
+
+  insert("meetings", { company_id: t, status: "cancelled", notes: "Cancelled: they declined" });
+  assert.ok(liveView().meetings.some((m: any) => m.status === "cancelled" && m.notes === "Cancelled: they declined" && m.isTest));
+});

@@ -117,11 +117,11 @@ function readings() {
 }
 
 function actionLog() {
-  return all<any>(`SELECT l.id, l.agent, l.level, l.message, l.data, l.at, l.company_id, c.name company_name
+  return all<any>(`SELECT l.id, l.agent, l.level, l.message, l.data, l.at, l.company_id, c.name company_name, c.origin company_origin
     FROM agent_log l LEFT JOIN companies c ON c.id=l.company_id
-    WHERE (l.company_id IS NULL OR c.origin IS NOT 'loop_test') AND l.level != 'debug' ORDER BY l.id DESC LIMIT 40`).map((l) => {
+    WHERE l.level != 'debug' AND l.message NOT LIKE 'API %' AND l.message <> 'groq usage' ORDER BY l.id DESC LIMIT 40`).map((l) => {
     const data = parseJSON<any>(l.data, null);
-    return { ...l, data: undefined, silent: Boolean(data?.silent) || /^Stayed silent/.test(l.message) };
+    return { ...l, data: undefined, silent: Boolean(data?.silent) || /^Stayed silent/.test(l.message), isTest: l.company_origin === "loop_test" || /^Inbox (loop )?test/.test(l.message), company_origin: undefined };
   });
 }
 
@@ -137,16 +137,21 @@ function meetings() {
 
 /** Per reviewed draft: 0 = sent as written, % of words changed if edited, 100 = rejected. Score = the average. */
 function disagreement() {
-  const rows = all<any>(`SELECT d.id, d.kind, d.status, d.subject, d.approved_at, d.created_at, c.name company_name, e.edit_ratio
+  // Only drafts you reviewed: emails sent automatically (follow-ups, scheduling answers) were never yours to judge.
+  const rows = all<any>(`SELECT d.id, d.kind, d.status, d.subject, d.body, d.body_original, d.approved_at, d.created_at, c.name company_name, c.origin company_origin, e.edit_ratio
     FROM drafts d JOIN companies c ON c.id=d.company_id LEFT JOIN edits e ON e.draft_id=d.id
-    WHERE d.status IN ('approved','sent','rejected') AND ${NOT_TEST} ORDER BY COALESCE(d.approved_at, d.created_at) DESC`);
-  const items = rows.map((r) => ({ ...r, score: r.status === "rejected" ? 100 : pct(r.edit_ratio) ?? 0 }));
+    WHERE (d.status='rejected' OR (d.status IN ('approved','sent','failed') AND (d.approved_by='growth_lead' OR d.kind='initial'))) ORDER BY COALESCE(d.approved_at, d.created_at) DESC`);
+  const items = rows.map(({ body, body_original, company_origin, ...r }) => ({
+    ...r, isTest: company_origin === "loop_test",
+    score: r.status === "rejected" ? 100 : (pct(r.edit_ratio ?? (body_original ? editRatio(body_original, body) : 0)) ?? 0),
+  }));
   const avg = items.length ? Math.round(items.reduce((s, r) => s + r.score, 0) / items.length) : null;
   return {
     score: avg, n: items.length,
     sentAsWritten: items.filter((r) => r.status !== "rejected" && r.score === 0).length,
     edited: items.filter((r) => r.status !== "rejected" && r.score > 0).length,
     rejected: items.filter((r) => r.status === "rejected").length,
+    fromTests: items.filter((r) => r.isTest).length,
     recent: items.slice(0, 10),
   };
 }

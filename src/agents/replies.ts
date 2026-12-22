@@ -332,7 +332,7 @@ async function handleReply(ctx: TaskCtx) {
       if (ct?.email) suppress(ct.email, companyId, a.intent === "unsubscribe" ? "opted out" : "declined");
       run("UPDATE threads SET state='closed', next_followup_at=NULL WHERE id=?", [thread.id]);
       run("UPDATE drafts SET status='superseded' WHERE company_id=? AND status='pending_approval'", [companyId]);
-      run("UPDATE meetings SET status='cancelled' WHERE company_id=? AND status IN ('proposing','awaiting_prospect','confirming')", [companyId]);
+      run("UPDATE meetings SET status='cancelled', notes=?, updated_at=datetime('now') WHERE company_id=? AND status IN ('proposing','awaiting_prospect','confirming')", [`Cancelled: they ${a.intent === "unsubscribe" ? "opted out" : "declined"}`, companyId]);
       done("Closed thread; no further follow-ups");
       logSilent("reply_agent", companyId, `they ${a.intent === "unsubscribe" ? "opted out" : "declined"} (message #${msg.id}), so no reply and no more follow-ups`);
       return { intent: a.intent };

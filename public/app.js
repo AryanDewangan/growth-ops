@@ -531,7 +531,7 @@ function Live() {
       <${LivePanel} n="6" title="Action log" sub="Including when it chose to stay silent">
         <div class="alog">${v.actions.map((l) => html`<div class=${"alog-row " + (l.silent ? "silent" : "") + (l.level === "error" ? " err" : l.level === "warn" ? " warn" : "")}>
           <span class="small muted mono">${ago(l.at)}</span>
-          <span class="small"><b>${pretty(l.agent)}</b>${l.company_name ? html` · <a href=${`#/company/${l.company_id}`}>${l.company_name}</a>` : ""}${l.silent ? html` <span class="badge">silent</span>` : ""}<br />${l.message}</span>
+          <span class="small"><b>${pretty(l.agent)}</b>${l.company_name ? html` · <a href=${`#/company/${l.company_id}`}>${l.company_name}</a>` : ""}${l.isTest ? html` <span class="badge">Test</span>` : ""}${l.silent ? html` <span class="badge">silent</span>` : ""}<br />${l.message}</span>
         </div>`)}</div>
       <//>
       <${LivePanel} n="7" title="Meetings" sub="Who, when (IST), invite sent">
@@ -540,15 +540,16 @@ function Live() {
           <div class="row" style="justify-content:space-between;gap:8px"><b>${m.company_name}${m.isTest ? html` <span class="badge">Test</span>` : null}</b><span class=${"badge " + (m.status === "booked" ? "ok" : "")}>${pretty(m.status)}</span></div>
           <div class="small">${m.contact_name || "Unknown"} ${m.contact_email ? html`<span class="muted mono">(${m.contact_email})</span>` : ""}</div>
           <div class="small">${m.whenIst || (m.offeredIst.length ? `Offered: ${m.offeredIst.join(" · ")}` : "No time yet")}</div>
-          <div class="small ${m.inviteSent || /booking link/.test(m.notes || "") ? "" : "muted"}">${/booking link/.test(m.notes || "") ? "✓ Booked by the prospect on the HighLevel booking page" : m.inviteSent ? `✓ Invite sent (to ${m.deliveredTo})` : "Invite not sent yet"}</div>
+          ${m.status === "cancelled" ? html`<div class="small muted">${m.notes || "Cancelled"}</div>`
+            : html`<div class="small ${m.inviteSent || /booking link/.test(m.notes || "") ? "" : "muted"}">${/booking link/.test(m.notes || "") ? "✓ Booked by the prospect on the HighLevel booking page" : m.inviteSent ? `✓ Invite sent (to ${m.deliveredTo})` : m.status === "booked" ? "Invite not sent yet" : "Waiting for them to pick a time"}</div>`}
         </div>`)}
       <//>
       <${LivePanel} n="8" title="Disagreement score" sub="How much the draft differs from your version">
         <div class="row" style="align-items:baseline;gap:10px"><div class="stat">${dz.score == null ? "—" : `${dz.score}%`}</div>
           <div class="small muted">${dz.n ? `across ${dz.n} reviewed draft${dz.n === 1 ? "" : "s"}${dz.n < 5 ? " (reliable after 5)" : ""}` : "no drafts reviewed yet"}</div></div>
         <div class="small muted" style="margin:4px 0 8px">0% = sent exactly as written · % of words you changed · 100% = rejected</div>
-        ${dz.n ? html`<div class="small">${dz.sentAsWritten} as written · ${dz.edited} edited · ${dz.rejected} rejected</div>` : null}
-        ${dz.recent.map((r) => html`<div class="dz-row"><span class="small">${r.company_name} · ${kindLabel(r)}</span><span class="dz-bar"><span style=${`width:${r.score}%`}></span></span><span class="small mono">${r.score}%</span></div>`)}
+        ${dz.n ? html`<div class="small">${dz.sentAsWritten} as written · ${dz.edited} edited · ${dz.rejected} rejected${dz.fromTests ? ` · includes ${dz.fromTests} from test conversations` : ""}</div>` : null}
+        ${dz.recent.map((r) => html`<div class="dz-row"><span class="small">${r.company_name}${r.isTest ? " (test)" : ""} · ${kindLabel(r)}</span><span class="dz-bar"><span style=${`width:${r.score}%`}></span></span><span class="small mono">${r.score}%</span></div>`)}
         ${v.review.length ? html`<div class="small muted" style="margin-top:8px">Waiting for review: ${v.review.map((d) => `${d.company_name} ${d.changedPct}%`).join(" · ")}</div>` : null}
       <//>
     </div>
@@ -1111,7 +1112,7 @@ function Meetings() {
       </div>
     </div>
     <div class="grid g2" style="margin-bottom:14px">
-      <div class="card"><h2>Block time on the calendar</h2><p class="small muted">${cal?.events && "Used in local mode (with Google Calendar connected, its free/busy is read automatically)."}</p>
+      <div class="card"><h2>Block time on the calendar</h2><p class="small muted">Blocks time for the scheduling agent. Busy times on the HighLevel calendar are already avoided.</p>
         <div class="row"><input type="date" style="max-width:160px" value=${busy.date} onInput=${(e) => setBusy({ ...busy, date: e.target.value })} /><input type="time" style="max-width:110px" value=${busy.from} onInput=${(e) => setBusy({ ...busy, from: e.target.value })} /><span>to</span><input type="time" style="max-width:110px" value=${busy.to} onInput=${(e) => setBusy({ ...busy, to: e.target.value })} /><input style="max-width:160px" value=${busy.title} onInput=${(e) => setBusy({ ...busy, title: e.target.value })} />
         <${Btn} onClick=${async () => { await api("/api/calendar/busy", { method: "POST", body: { start: toUtc(busy.date, busy.from), end: toUtc(busy.date, busy.to), title: busy.title } }); toast("Blocked"); reload(); }}>Add<//></div></div>
       <div class="card"><h2>Check a time</h2>
@@ -1120,8 +1121,8 @@ function Meetings() {
         ${check.result && html`<div class=${"lint " + (check.result.ok ? "ok" : "error")}>${check.result.label}: ${check.result.ok ? "bookable" : check.result.problems.join("; ")}</div>`}</div>
     </div>
     <div class="card flush"><div class="table-wrap"><table><thead><tr><th>Company</th><th>Contact</th><th>Status</th><th>Time / offered slots</th><th>Invite</th></tr></thead><tbody>
-      ${(meetings || []).map((m) => html`<tr class="click" tabindex="0" onClick=${() => go(`#/company/${m.company_id}`)}><td><b>${m.company_name}</b></td><td>${m.contact_name}<div class="small muted">${m.contact_email}</div></td>
-        <td><span class=${"badge " + ({ booked: "ok", awaiting_prospect: "warn", confirming: "info", cancelled: "bad", expired: "" }[m.status] || "")}>${m.status.replace("_", " ")}</span></td>
+      ${(meetings || []).map((m) => html`<tr class="click" tabindex="0" onClick=${() => go(`#/company/${m.company_id}`)}><td><b>${m.company_name}</b>${m.company_origin === "loop_test" ? html` <span class="badge">Test</span>` : null}${m.status === "cancelled" && m.notes ? html`<div class="small muted">${m.notes}</div>` : /booking link/.test(m.notes || "") ? html`<div class="small">Booked on the HighLevel booking page</div>` : null}</td><td>${m.contact_name}<div class="small muted">${m.contact_email}</div></td>
+        <td><span class=${"badge " + ({ booked: "ok", awaiting_prospect: "warn", confirming: "info", cancelled: "bad", expired: "" }[m.status] || "")}>${m.status.replace(/_/g, " ")}</span></td>
         <td class="small">${m.when || m.proposed_slots.map((s, i) => html`<div>${i + 1}. ${s.label}</div>`)}</td><td>${m.invite_sent ? html`<span class="badge ok">sent</span>` : "—"}</td></tr>`)}
     </tbody></table>${meetings && !meetings.length && html`<${Empty}>No meetings yet. When a prospect is interested, the scheduling agent drafts slot offers for your approval.<//>`}</div></div>`;
 }
