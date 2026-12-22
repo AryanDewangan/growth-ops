@@ -57,14 +57,12 @@ test("unclear: needs human review and nothing is sent", async () => {
   assert.equal(get<any>("SELECT count(*) n FROM drafts WHERE thread_id=? AND status='sent'", [tid]).n, 0);
 });
 
-test("Send test email to an address you type: only the test conversation goes there", async () => {
+test("Send test email to an address you type: only test conversations go there", async () => {
   const { deliveryTarget, ALL_MAIL_TO } = await import("../src/guardrails.ts");
-  const { run } = await import("../src/db.ts");
-  run("INSERT INTO settings (key, value) VALUES ('test_recipient', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", ["me@test.example"]);
+  const { cid } = testThread();
+  insert("contacts", { company_id: cid, full_name: "Test inbox", first_name: "Test", email: "me@test.example", is_primary: 0 });
   assert.equal(deliveryTarget("me@test.example").to, "me@test.example");
   assert.equal(deliveryTarget("ceo@prospect.example").to, ALL_MAIL_TO, "real prospects still only reach info@");
-  run("UPDATE settings SET value='' WHERE key='test_recipient'");
-  assert.equal(deliveryTarget("me@test.example").to, ALL_MAIL_TO);
 });
 
 test("a reply saved just before a crash (no reading job) is read on the next inbox check", async () => {

@@ -424,7 +424,6 @@ route("POST", "/api/inbox/loop-test", async (req) => {
   const asked = String(req.body?.to || "").trim().toLowerCase();
   if (asked && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(asked)) throw new HttpError(400, "That isn't an email address");
   const to = asked || ALL_MAIL_TO;
-  run("INSERT INTO settings (key, value) VALUES ('test_recipient', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [to === ALL_MAIL_TO ? "" : to]);
   if (!env.imap) throw new HttpError(400, "IMAP is not configured");
   let c = get<any>("SELECT id FROM companies WHERE domain=?", [LOOP_DOMAIN]);
   const companyId = c ? c.id : insert("companies", { name: "Inbox test", domain: LOOP_DOMAIN, website: `https://${LOOP_DOMAIN}`, origin: "loop_test", status: "email_sent", description: "Internal test record: a test conversation with your own inbox" });
@@ -432,9 +431,10 @@ route("POST", "/api/inbox/loop-test", async (req) => {
   run("UPDATE companies SET status='email_sent', name='Inbox test' WHERE id=?", [companyId]);
   run("UPDATE meetings SET status='cancelled' WHERE company_id=? AND status IN ('proposing','awaiting_prospect','confirming')", [companyId]);
   run("UPDATE threads SET state='closed' WHERE company_id=?", [companyId]);
-  let ct = get<any>("SELECT id FROM contacts WHERE company_id=?", [companyId]);
-  const contactId = ct ? ct.id : insert("contacts", { company_id: companyId, full_name: "Test inbox", first_name: "Test", email: to, is_primary: 1 });
-  run("UPDATE contacts SET email=?, is_primary=1 WHERE id=?", [to, contactId]);
+  // One test contact per address, so an earlier test conversation keeps answering the address it started with.
+  const ct = get<any>("SELECT id FROM contacts WHERE company_id=? AND lower(email)=?", [companyId, to]);
+  const contactId = ct ? ct.id : insert("contacts", { company_id: companyId, full_name: "Test inbox", first_name: "Test", email: to, is_primary: 0 });
+  run("UPDATE contacts SET is_primary=CASE WHEN id=? THEN 1 ELSE 0 END WHERE company_id=?", [contactId, companyId]);
   const subject = `Inbox test ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`;
   const threadId = insert("threads", { company_id: companyId, contact_id: contactId, subject, state: "awaiting_reply" });
   const body = "Hi,\n\nThis is a test from Sprinto Growth Ops, standing in for a first email to a prospect.\n\nReply as a prospect would, for example \"Sounds good, let's talk next week\", \"Not interested, thanks\" or \"Maybe later\". With the app open, the agent reads your reply within about a minute, tags it Interested, Not interested or Needs human review, and if you're interested it answers with times and the booking link.\n\nBest,\nAryan";
