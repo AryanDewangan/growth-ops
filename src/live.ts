@@ -69,10 +69,13 @@ function conversations() {
       ct.full_name contact_name, ct.email contact_email, (SELECT MAX(m.id) FROM messages m WHERE m.thread_id=t.id) last_id
     FROM threads t JOIN companies c ON c.id=t.company_id LEFT JOIN contacts ct ON ct.id=t.contact_id
     WHERE EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=t.id) ORDER BY last_id DESC`); // every conversation, newest first
+  // All messages in one query (one round trip to the database, however many conversations).
+  const byThread = new Map<number, any[]>();
+  for (const m of all<any>(`SELECT m.thread_id, m.id, m.direction, m.from_addr, m.to_addr, m.subject, substr(m.body,1,2000) body, m.at, m.delivery, m.intent, m.needs_human, m.handled, m.handled_note, m.analysis
+      FROM messages m ORDER BY m.id`)) (byThread.get(m.thread_id) || byThread.set(m.thread_id, []).get(m.thread_id)!).push(m);
   return threads.map((t) => ({
     ...t,
-    messages: all<any>(`SELECT id, direction, from_addr, to_addr, subject, substr(body,1,2000) body, at, delivery, intent, needs_human, handled, handled_note, analysis
-      FROM messages WHERE thread_id=? ORDER BY id`, [t.id]).map((m) => {
+    messages: (byThread.get(t.id) || []).map((m) => {
       const a = parseJSON<any>(m.analysis, null);
       return { ...m, analysis: undefined, verdict: a ? a.human_verdict || a.verdict || verdictOf(m.intent || a.intent, Boolean(m.needs_human)) : null, byYou: Boolean(a?.human_verdict), read: Boolean(a) };
     }),

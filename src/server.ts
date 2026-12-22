@@ -391,14 +391,18 @@ route("POST", "/api/drafts/:id/reject", (req) => {
 });
 
 // ---------- inbox ----------
-route("GET", "/api/inbox", () =>
-  all<any>(
+route("GET", "/api/inbox", () => {
+  const threads = all<any>(
     `SELECT t.*, c.name company_name, c.status company_status, c.origin company_origin, ct.full_name contact_name, ct.email contact_email,
        (SELECT MAX(at) FROM messages m WHERE m.thread_id=t.id) last_at
      FROM threads t JOIN companies c ON c.id=t.company_id LEFT JOIN contacts ct ON ct.id=t.contact_id
      WHERE EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=t.id) ORDER BY (SELECT MAX(m.id) FROM messages m WHERE m.thread_id=t.id) DESC`,
-  ).map((t) => ({ ...t, messages: all<any>("SELECT * FROM messages WHERE thread_id=? ORDER BY id", [t.id]).map((m) => ({ ...m, analysis: parseJSON(m.analysis, null) })) })),
-);
+  );
+  // All messages in one query (one round trip to the database, however many conversations).
+  const byThread = new Map<number, any[]>();
+  for (const m of all<any>("SELECT * FROM messages ORDER BY id")) (byThread.get(m.thread_id) || byThread.set(m.thread_id, []).get(m.thread_id)!).push(m);
+  return threads.map((t) => ({ ...t, messages: (byThread.get(t.id) || []).map((m) => ({ ...m, analysis: parseJSON(m.analysis, null) })) }));
+});
 /** Bring new replies into the Inbox now (the open Inbox and Live pages call this). Mail only, no tokens;
  * at most once every 30 seconds, whoever asks. The agent reads them while it is working. */
 route("POST", "/api/inbox/fetch", async () => {
