@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import "./app.ts";
 import { AGENTS } from "./app.ts";
-import { all, get, run, update, insert, parseJSON, ROOT } from "./db.ts";
+import { all, get, run, update, insert, parseJSON, ROOT, releaseDb } from "./db.ts";
 import { env, getSettings, saveSettings, integrationStatus, activeCrm, activeCalendar } from "./config.ts";
 import { enqueue, startWorker, retryTask, log, runNow } from "./orchestrator.ts";
 import { domainOf } from "./util/text.ts";
@@ -702,6 +702,20 @@ const COOKIE = (v: string, maxAge: number) => `sgo=${v}; Path=/; HttpOnly; Secur
 
 /** The whole app: API routes, plus static files when running locally (Vercel serves public/ itself). */
 export async function handler(rq: http.IncomingMessage, res: http.ServerResponse) {
+  if (ON_VERCEL) {
+    // Vercel pauses the instance after each response, so an open connection would hold one of
+    // Supabase's few pooler slots indefinitely: close it just before the response goes out.
+    const end = res.end.bind(res) as any;
+    (res as any).end = (...a: any[]) => {
+      try {
+        releaseDb();
+      } catch {}
+      return end(...a);
+    };
+  }
+  return handle(rq, res);
+}
+async function handle(rq: http.IncomingMessage, res: http.ServerResponse) {
   const req = rq as Req;
   const url = new URL(req.url || "/", "http://localhost");
   // Vercel routes /api/* to this one function and passes the original path along.

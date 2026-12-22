@@ -61,7 +61,12 @@ function pgBridge() {
   pgb = { port: port1, flag: new Int32Array(sab) };
   return pgb;
 }
-function pgSend(msg: { sql: string; values?: any[]; exec?: boolean }): { rows: any[]; rowCount: number } {
+/** Close the Postgres connection now (Vercel calls this at the end of each request; the next query reconnects). */
+export function releaseDb() {
+  if (isPg && pgb) pgSend({ sql: "", close: true });
+}
+
+function pgSend(msg: { sql: string; values?: any[]; exec?: boolean; close?: boolean }): { rows: any[]; rowCount: number } {
   const b = pgBridge();
   Atomics.store(b.flag, 0, 0);
   b.port.postMessage(msg);

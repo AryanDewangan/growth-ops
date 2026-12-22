@@ -75,11 +75,21 @@ port.on("message", async (m) => {
   clearTimeout(idleTimer); // never close the connection while a query runs
   let reply;
   try {
-    if (!client) client = await connect();
-    if (m.exec) {
-      await client.exec(m.sql);
+    if (m.close) {
+      // End of a Vercel request: hand the pooler slot back before the instance is paused.
+      const c = client;
+      if (c?.end) {
+        client = null;
+        await c.end();
+      }
       reply = { rows: [], rowCount: 0 };
-    } else reply = await client.query(m.sql, m.values);
+    } else {
+      if (!client) client = await connect();
+      if (m.exec) {
+        await client.exec(m.sql);
+        reply = { rows: [], rowCount: 0 };
+      } else reply = await client.query(m.sql, m.values);
+    }
   } catch (e) {
     if (/terminat|ECONNRESET|Connection|closed/i.test(e.message || "")) {
       client?.end?.();
