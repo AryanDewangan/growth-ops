@@ -11,6 +11,7 @@ import { validateSlot, findSlots, formatIst, type SchedCfg } from "../scheduling
 import { recordActivity } from "./crmOps.ts";
 import { activePreferences } from "./learning.ts";
 import { createDraft } from "./outreach.ts";
+import { withBookingLink, bookingLink } from "../booking.ts";
 import { companyContext } from "./memory.ts";
 import { underTable, escalate, ToolFailure, abortProspect, notYetDelivered } from "../failures.ts";
 
@@ -74,7 +75,9 @@ export async function proposeSlots(companyId: number, threadId: number | null, o
   const first = cc.primary?.first_name || "there";
   const t = get<any>("SELECT subject FROM threads WHERE id=?", [threadId]);
   const body = `Hi ${first},\n\n${opts.intro || "Thanks for getting back to me."} Here are a few times for a 30-minute intro call (all IST):\n\n${slots.map((s, i) => `${i + 1}. ${formatIst(s, cfg.durationMinutes)}`).join("\n")}\n\nDo any of these work? If not, suggest a time and I'll do my best to fit it in.\n\n${signature()}`;
-  const draftId = createDraft({ company_id: companyId, contact_id: cc.primary?.id ?? null, thread_id: threadId, kind: "scheduling", subject: t?.subject ? `Re: ${t.subject.replace(/^Re:\s*/i, "")}` : "Intro call", body, rationale: `Offered ${slots.length} slots that pass every constraint (weekday, ${cfg.dayStart}–${cfg.dayEnd} IST, ${cfg.durationMinutes} min, ≥${cfg.minGapMinutes} min from other intro calls, free on the calendar).`, generated_by: "scheduling_agent", prefs: activePreferences(companyId), meeting_id: meetingId, meta: { slots, allowedText: "30 minutes" } });
+  // Times are only offered once the prospect is interested (or you marked them so), so the link goes in.
+  const bodyWithLink = withBookingLink(body, "interested");
+  const draftId = createDraft({ company_id: companyId, contact_id: cc.primary?.id ?? null, thread_id: threadId, kind: "scheduling", subject: t?.subject ? `Re: ${t.subject.replace(/^Re:\s*/i, "")}` : "Intro call", body: bodyWithLink, rationale: `Offered ${slots.length} slots that pass every constraint (weekday, ${cfg.dayStart}–${cfg.dayEnd} IST, ${cfg.durationMinutes} min, ≥${cfg.minGapMinutes} min from other intro calls, free on the calendar).`, generated_by: "scheduling_agent", prefs: activePreferences(companyId), meeting_id: meetingId, meta: { slots, allowedText: `30 minutes\n${bookingLink() || ""}` } });
   const st = get<any>("SELECT status FROM companies WHERE id=?", [companyId]).status;
   if (["interested", "replied", "meeting_booked"].includes(st)) setStatus(companyId, "meeting_scheduling", "scheduling_agent", `Offering ${slots.length} slots: ${slots.map((s) => formatIst(s)).join("; ")}`);
   log("scheduling_agent", `Proposed slots for meeting #${meetingId}`, { companyId, data: { slots } });

@@ -1,6 +1,7 @@
 // Agent 6 — Outreach. Drafts personalised emails from stored research and the Growth Lead's
 // learned preferences, lints them against her known pet peeves, and queues them for approval.
 import { retrieveCorrections, correctionsForPrompt, situationFor } from "./corrections.ts";
+import { withBookingLink, threadInterest, bookingLink } from "../booking.ts";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -332,7 +333,11 @@ export async function draftFollowup(threadId: number, n: number): Promise<number
     by = item.by;
     fromPreview = true;
   } else ({ body, by } = await writeFollowup(cc, prefs, prev, n));
-  return createDraft({ company_id: t.company_id, contact_id: t.contact_id, thread_id: threadId, kind: "followup", subject, body, rationale: fromPreview ? `Follow-up ${n} after no reply (the text you previewed)` : `Follow-up ${n} after no reply`, generated_by: by, prefs, meta: { followupNumber: n, fromPreview } });
+  // The booking link goes in only if the prospect's latest reply showed interest.
+  const interest = threadInterest(threadId);
+  const withLink = withBookingLink(body, interest);
+  const linkNote = withLink !== body ? " · booking link added (prospect is interested)" : interest ? ` · no booking link (latest reply: ${interest.replace("_", " ")})` : " · no booking link (no reply yet)";
+  return createDraft({ company_id: t.company_id, contact_id: t.contact_id, thread_id: threadId, kind: "followup", subject, body: withLink, rationale: (fromPreview ? `Follow-up ${n} after no reply (the text you previewed)` : `Follow-up ${n} after no reply`) + linkNote, generated_by: by, prefs, meta: { followupNumber: n, fromPreview, allowedText: bookingLink() || "" } });
 }
 
 registerAgent("outreach_agent", draftInitial);

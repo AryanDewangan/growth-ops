@@ -1,12 +1,12 @@
 // Agent 4 — Contact Discovery. Applies the POC hierarchy to people found on the company's
 // own site and in Hunter.io, then retrieves and verifies a professional email via Hunter.
 import { z } from "zod";
-import { get, insert, run, update } from "../db.ts";
+import { get, insert, run, update, parseJSON } from "../db.ts";
 import { getSettings } from "../config.ts";
 import { registerAgent, Permanent, type TaskCtx } from "../orchestrator.ts";
 import { setStatus } from "../status.ts";
 import { fetchPage, type Page } from "../util/http.ts";
-import { hunterEnabled, domainSearch, emailFinder, verifyEmail } from "../integrations/hunter.ts";
+import { hunterEnabled, domainSearch, emailFinder, verifyEmail, type HunterPerson } from "../integrations/hunter.ts";
 import { llmEnabled, structured } from "../llm.ts";
 import { companyContext } from "./memory.ts";
 
@@ -17,6 +17,8 @@ export const HIERARCHY = [
   { rank: 4, label: "Head of Security", re: /\b(head|vp|vice president|director|lead)\b[^,|/]{0,25}\b(security|infosec|information security)\b|\bsecurity\s+(lead|head|director)\b/i },
   { rank: 5, label: "CTO", re: /\b[Cc]hief [Tt]echnology [Oo]fficer\b|\bCTO\b/ },
   { rank: 6, label: "CEO", re: /\b[Cc]hief [Ee]xecutive [Oo]fficer\b|\bCEO\b/ },
+  // At startups the founder often has no CEO/CTO title; last resort, below a named CEO.
+  { rank: 7, label: "Founder", re: /^\s*(co-?\s?founder|founder)\b(?!.*\b(advisor|board)\b)/i },
 ] as const;
 
 // Titles that contain a keyword but are not the role ("Compliance Analyst", "Assistant to the CEO").
@@ -94,6 +96,25 @@ async function llmPeople(pages: Page[]): Promise<Person[]> {
     .map((p) => ({ name: p.name, ...splitName(p.name), title: p.title, source: "website", source_url: pages[p.page_index].url }));
 }
 
+/** An email counts only if it is on the company's own domain (or a subdomain of it). */
+export function onDomain(email: string | null | undefined, domain: string): boolean {
+  if (!email) return false;
+  const host = email.split("@")[1]?.toLowerCase() || "";
+  const d = domain.toLowerCase().replace(/^www\./, "");
+  return host === d || host.endsWith("." + d);
+}
+
+/** Hunter domain search, kept for 30 days per domain and filter so re-runs don't spend credits again. */
+async function cachedDomainSearch(domain: string, filters: { seniority?: string; department?: string }): Promise<{ people: HunterPerson[]; cached: boolean }> {
+  const key = `hunter_ds:${domain}:${filters.seniority || ""}:${filters.department || ""}`;
+  const row = get<{ value: string }>("SELECT value FROM settings WHERE key=?", [key]);
+  const hit = parseJSON<{ at: number; people: HunterPerson[] }>(row?.value, null as any);
+  if (hit && Date.now() - hit.at < 30 * 86400_000) return { people: hit.people, cached: true };
+  const ds = await domainSearch(domain, 10, filters);
+  run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [key, JSON.stringify({ at: Date.now(), people: ds.people })]);
+  return { people: ds.people, cached: false };
+}
+
 async function findContact(ctx: TaskCtx) {
   const id = ctx.companyId!;
   const cc = companyContext(id);
@@ -119,23 +140,34 @@ async function findContact(ctx: TaskCtx) {
     notes.push(`${found.length} people with titles found on ${pages.map((p) => new URL(p.url).pathname).join(", ")}`);
   } else notes.push("No team/about page found on the website");
 
-  // People known to Hunter
+  // People known to Hunter. The free plan returns only 10 people per search, so ask for
+  // executives first (CCO, CISO, CTO, CEO, founders); only if no compliance or security lead
+  // turned up, ask once more for senior people in IT, legal and management (heads of security
+  // or compliance). A search that returns nobody costs no credit.
   let hunterPeople = 0;
+  const addHunter = (list: HunterPerson[]) => {
+    for (const p of list) {
+      if (!p.position) continue;
+      const name = [p.first_name, p.last_name].filter(Boolean).join(" ");
+      const existing = people.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      if (existing) Object.assign(existing, { email: p.email, confidence: p.confidence, linkedin: p.linkedin, verification: p.verification_status });
+      else people.push({ name, first: p.first_name, last: p.last_name, title: p.position, source: "hunter", source_url: p.sources[0]?.uri || `https://hunter.io/search/${company.domain}`, email: p.email, confidence: p.confidence, linkedin: p.linkedin, verification: p.verification_status });
+      hunterPeople++;
+    }
+  };
+  const bestRank = () => Math.min(99, ...people.map((p) => classifyTitle(p.title)?.rank ?? 99));
   if (hunterEnabled()) {
-    try {
-      const ds = await domainSearch(company.domain);
-      for (const p of ds.people) {
-        if (!p.position) continue;
-        const name = [p.first_name, p.last_name].filter(Boolean).join(" ");
-        const existing = people.find((x) => x.name.toLowerCase() === name.toLowerCase());
-        if (existing) Object.assign(existing, { email: p.email, confidence: p.confidence, linkedin: p.linkedin, verification: p.verification_status });
-        else people.push({ name, first: p.first_name, last: p.last_name, title: p.position, source: "hunter", source_url: p.sources[0]?.uri || `https://hunter.io/search/${company.domain}`, email: p.email, confidence: p.confidence, linkedin: p.linkedin, verification: p.verification_status });
-        hunterPeople++;
+    for (const [label, filters] of [["executives", { seniority: "executive" }], ["senior IT, legal and management people", { seniority: "senior", department: "it,legal,management" }]] as const) {
+      if (label !== "executives" && bestRank() <= 4) break;
+      try {
+        const r = await cachedDomainSearch(company.domain, filters);
+        addHunter(r.people);
+        notes.push(`Hunter.io search for ${label} returned ${r.people.length} people${r.cached ? " (saved result, no credit used)" : ""}`);
+      } catch (e: any) {
+        if (e.retryable) throw e;
+        notes.push(`Hunter.io search for ${label} failed: ${e.message}`);
+        break;
       }
-      notes.push(`Hunter.io domain search returned ${ds.people.length} people`);
-    } catch (e: any) {
-      if (e.retryable) throw e;
-      notes.push(`Hunter.io domain search failed: ${e.message}`);
     }
   } else notes.push("Hunter.io is not configured, so no email lookups were made");
 
@@ -149,7 +181,7 @@ async function findContact(ctx: TaskCtx) {
   run("UPDATE contacts SET is_primary=0 WHERE company_id=?", [id]);
   if (!ranked.length) {
     insert("agent_log", { agent: "contact_agent", company_id: id, message: "No one matching the POC hierarchy was found", data: { notes, rejectedTitles } });
-    setStatus(id, "contact_unavailable", "contact_agent", `No Chief Compliance Officer, Head of Compliance, Security Officer, Head of Security, CTO or CEO could be identified. ${notes.join(". ")}. Manual research needed.`);
+    setStatus(id, "contact_unavailable", "contact_agent", `No Chief Compliance Officer, Head of Compliance, Security Officer, Head of Security, CTO, CEO or founder could be identified. ${notes.join(". ")}. Manual research needed.`);
     ctx.enqueue({ agent: "outreach_agent", companyId: id, input: { early: true }, key: `outreach:early:${id}:nocontact:${Date.now()}` });
     return { found: false, notes };
   }
@@ -157,7 +189,7 @@ async function findContact(ctx: TaskCtx) {
   const chosen = ranked[0];
   const better = HIERARCHY.filter((h) => h.rank < chosen.role!.rank).map((h) => h.label);
   const rationale =
-    `${chosen.p.name} is the ${chosen.p.title} (matched "${chosen.role!.label}", priority ${chosen.role!.rank} of 6). ` +
+    `${chosen.p.name} is the ${chosen.p.title} (matched "${chosen.role!.label}", priority ${chosen.role!.rank} of ${HIERARCHY.length}). ` +
     (better.length ? `No ${better.join(", ")} was found${hunterEnabled() ? " on the website or in Hunter.io" : " on the website"}, so the search moved down the hierarchy. ` : "This is the top role in the hierarchy. ") +
     `Source: ${chosen.p.source === "hunter" ? "Hunter.io" : "company website"}.`;
   const alternatives = ranked.slice(1, 6).map((x) => ({ name: x.p.name, title: x.p.title, role: x.role!.label, rank: x.role!.rank, email: x.p.email || null, why_not: x.role!.rank > chosen.role!.rank ? `Lower in the hierarchy than ${chosen.role!.label}` : "Same level; chosen person had a better-supported email" }));
@@ -186,6 +218,10 @@ async function findContact(ctx: TaskCtx) {
       if (e.retryable) throw e;
       notes.push(`Hunter email lookup failed: ${e.message}`);
     }
+  }
+  if (email && !onDomain(email, company.domain)) {
+    notes.push(`Hunter returned ${email}, which is not on ${company.domain}, so it was not used.`);
+    email = null;
   }
   const acceptable = email && verification !== "invalid" && (confidence == null || confidence >= cfg.minEmailConfidence) && (verification !== "accept_all" || cfg.allowAcceptAll);
   if (email && !acceptable) notes.push(`Hunter returned ${email} but it was rejected (confidence ${confidence ?? "n/a"}, verification ${verification}).`);

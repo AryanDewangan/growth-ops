@@ -26,6 +26,7 @@ import { knowledgeBase, createDraft, draftFollowup } from "./outreach.ts";
 import { activePreferences } from "./learning.ts";
 import { proposeSlots, handleTimeAnswer } from "./scheduling.ts";
 import { companyContext } from "./memory.ts";
+import { withBookingLink, bookingLink } from "../booking.ts";
 
 export const INTENTS = ["interested", "scheduling_answer", "not_interested", "unsubscribe", "out_of_office", "product_question", "referral", "ambiguous", "other"] as const;
 type Intent = (typeof INTENTS)[number];
@@ -357,7 +358,7 @@ async function handleReply(ctx: TaskCtx) {
       }
       const cc = companyContext(companyId)!;
       const body = `Hi ${cc.primary?.first_name || "there"},\n\n${a.questions.map((q) => q.answer).join("\n\n")}\n\nHappy to go deeper on a 30-minute call if useful.\n\nBest,\n${getSettings().growthLeadName}\nSprinto`;
-      const draftId = createDraft({ company_id: companyId, contact_id: thread.contact_id, thread_id: thread.id, kind: "reply", subject: `Re: ${thread.subject}`, body, rationale: "Answers drawn only from the Sprinto knowledge base.", generated_by: a.by, prefs: activePreferences(companyId), meta: { allowedText: "30 minutes" } });
+      const draftId = createDraft({ company_id: companyId, contact_id: thread.contact_id, thread_id: thread.id, kind: "reply", subject: `Re: ${thread.subject}`, body: withBookingLink(body, a.verdict || null), rationale: "Answers drawn only from the Sprinto knowledge base.", generated_by: a.by, prefs: activePreferences(companyId), meta: { allowedText: `30 minutes\n${bookingLink() || ""}` } });
       done(`Drafted answer #${draftId} for approval`);
       return { intent: a.intent, draftId };
     }
@@ -411,7 +412,7 @@ async function followupSweep(ctx: TaskCtx) {
     const nudged = get("SELECT 1 FROM drafts WHERE meeting_id=? AND jbool(meta,'$.nudge')", [m.id]);
     if (!nudged && businessDaysAfter(since, sc.silenceFollowupBusinessDays) <= now && !get("SELECT 1 FROM drafts WHERE meeting_id=? AND status='pending_approval'", [m.id])) {
       const cc = companyContext(m.company_id)!;
-      createDraft({ company_id: m.company_id, contact_id: m.contact_id, thread_id: m.thread_id, kind: "scheduling", subject: "Re: intro call", body: `Hi ${cc.primary?.first_name || "there"},\n\nDid any of those times work? Happy to find another if not.\n\nBest,\n${getSettings().growthLeadName}`, rationale: "No answer to the slot offer.", generated_by: "scheduling_agent", prefs: activePreferences(m.company_id), meeting_id: m.id, meta: { nudge: 1 } });
+      createDraft({ company_id: m.company_id, contact_id: m.contact_id, thread_id: m.thread_id, kind: "scheduling", subject: "Re: intro call", body: withBookingLink(`Hi ${cc.primary?.first_name || "there"},\n\nDid any of those times work? Happy to find another if not.\n\nBest,\n${getSettings().growthLeadName}`, "interested"), rationale: "No answer to the slot offer.", generated_by: "scheduling_agent", prefs: activePreferences(m.company_id), meeting_id: m.id, meta: { nudge: 1, allowedText: bookingLink() || "" } });
       drafted++;
     } else if (nudged && businessDaysAfter(since, sc.holdDays + sc.silenceFollowupBusinessDays) <= now) {
       update("meetings", m.id, { status: "expired", notes: "No answer to slot offer after a nudge; holds released and handed to the Growth Lead" });

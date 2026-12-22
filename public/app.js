@@ -1004,7 +1004,7 @@ function Company({ id }) {
         <div class="card-head"><h2>Point of contact</h2><div class="row"><${Btn} sm onClick=${async () => { await api(`/api/companies/${id}/find-contact`, { method: "POST" }); toast("Contact search queued"); }}>Search again<//><button class="btn sm" onClick=${() => setContactForm({ full_name: primary?.full_name || "", title: primary?.title || "", email: primary?.email || "", contactId: primary?.id })}>Edit</button></div></div>
         ${primary ? html`<div class="kv">
           <span>Person</span><span><b>${primary.full_name}</b> · ${primary.title}</span>
-          <span>Hierarchy match</span><span>${primary.role_label ? html`<span class="badge info">${primary.role_label}${primary.role_rank ? ` · priority ${primary.role_rank}/6` : ""}</span>` : "—"}</span>
+          <span>Hierarchy match</span><span>${primary.role_label ? html`<span class="badge info">${primary.role_label}${primary.role_rank ? ` · priority ${primary.role_rank}/7` : ""}</span>` : "—"}</span>
           <span>Email</span><span>${primary.email ? html`<span class="mono">${primary.email}</span> <${Verif} v=${primary.verification_status} />${primary.email_confidence != null ? html` <span class="small muted">confidence ${primary.email_confidence}</span>` : null}` : html`<${Verif} v=${primary.verification_status} />`}</span>
           <span>Email source</span><span class="small">${primary.email_source || "—"}</span>
           <span>Person found on</span><span class="small">${primary.person_source_url ? html`<a href=${primary.person_source_url} target="_blank" rel="noopener">${primary.person_source}</a>` : primary.person_source}</span>

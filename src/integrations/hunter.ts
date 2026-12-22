@@ -91,8 +91,9 @@ async function call<T>(endpoint: string, params: Record<string, string | number 
 
 /** Everyone Hunter knows at a domain (title, seniority, email, confidence). */
 // The free plan returns at most 10 people per search (asking for more fails with a 400).
-export async function domainSearch(domain: string, limit = 10): Promise<{ organization: string | null; pattern: string | null; people: HunterPerson[] }> {
-  const r: any = await call("domain-search", { domain, limit, type: "personal" });
+// seniority / department narrow those 10 to the people who matter (e.g. executives only).
+export async function domainSearch(domain: string, limit = 10, filters: { seniority?: string; department?: string } = {}): Promise<{ organization: string | null; pattern: string | null; people: HunterPerson[] }> {
+  const r: any = await call("domain-search", { domain, limit, type: "personal", seniority: filters.seniority, department: filters.department });
   const d = r?.data || {};
   return {
     organization: d.organization ?? null,

@@ -1,0 +1,80 @@
+// Contact discovery against a mocked Hunter: executives are asked for first, a senior security
+// or compliance head is looked for only when needed, off-domain emails are refused, and a re-run
+// reuses the saved search instead of spending credits again.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
+
+const DB = `/tmp/sgo-contact-test-${process.pid}.db`;
+process.env.DB_PATH = DB;
+process.env.DISABLE_LLM = "1";
+process.env.DISABLE_CRON = "1";
+process.env.HUNTER_API_KEY = "test-key-not-real";
+const { insert, get } = await import("../src/db.ts");
+const { enqueue, drain } = await import("../src/orchestrator.ts");
+const { classifyTitle, onDomain } = await import("../src/agents/contact.ts");
+await import("../src/app.ts");
+process.on("exit", () => rmSync(DB, { force: true }));
+
+const person = (first: string, last: string, position: string, email: string) => ({ value: email, first_name: first, last_name: last, position, confidence: 95, verification: { status: "valid" }, sources: [] });
+const PEOPLE: Record<string, Record<string, any[]>> = {
+  "brainy.example": {
+    executive: [person("Ada", "Ng", "Chief Technology Officer", "ada@brainy.example"), person("Raj", "Mehta", "CEO", "raj@gmail.com")],
+    senior: [person("Lena", "Park", "Head of Security", "lena@brainy.example")],
+  },
+  "founded.example": { executive: [person("Sam", "Lee", "Co-Founder", "sam@other.example")], senior: [] },
+};
+const searches: string[] = [];
+globalThis.fetch = (async (url: string) => {
+  const u = new URL(url);
+  if (u.hostname === "api.hunter.io" && u.pathname.endsWith("/domain-search")) {
+    const d = u.searchParams.get("domain")!, s = u.searchParams.get("seniority") || "";
+    searches.push(`${d}:${s}`);
+    const emails = PEOPLE[d]?.[s] || [];
+    return new Response(JSON.stringify({ data: { emails } }), { status: 200, headers: { "x-credits-used": emails.length ? "1" : "0" } });
+  }
+  if (u.hostname === "api.hunter.io" && u.pathname.endsWith("/email-verifier")) return new Response(JSON.stringify({ data: { status: "valid" } }), { status: 200, headers: { "x-credits-used": "0.5" } });
+  if (u.hostname === "api.hunter.io" && u.pathname.endsWith("/email-finder")) return new Response(JSON.stringify({ data: {} }), { status: 200 });
+  return new Response("not found", { status: 404 });
+}) as any;
+
+async function find(domain: string) {
+  const id = get<any>("SELECT id FROM companies WHERE domain=?", [domain])?.id ?? insert("companies", { name: domain, domain, website: `https://${domain}`, status: "icp_qualified" });
+  enqueue({ agent: "contact_agent", companyId: id, key: `contact:${id}:${Math.random()}` });
+  await drain(20000);
+  return { id, ct: get<any>("SELECT * FROM contacts WHERE company_id=? AND is_primary=1", [id]), company: get<any>("SELECT status FROM companies WHERE id=?", [id]) };
+}
+
+test("titles: founders count as a last resort; the company's domain is required", () => {
+  assert.equal(classifyTitle("Co-Founder")?.label, "Founder");
+  assert.equal(classifyTitle("Co-founder & CEO")?.label, "CEO");
+  assert.equal(classifyTitle("Co-founder, CTO")?.label, "CTO");
+  assert.equal(classifyTitle("Founding Engineer"), null);
+  assert.ok(onDomain("a@brainy.example", "brainy.example"));
+  assert.ok(onDomain("a@eu.brainy.example", "www.brainy.example"));
+  assert.ok(!onDomain("a@gmail.com", "brainy.example"));
+  assert.ok(!onDomain("a@notbrainy.example", "brainy.example"));
+});
+
+test("executives first, then a senior security head outranks the CTO; re-runs use the saved search", async () => {
+  const { ct, company } = await find("brainy.example");
+  assert.deepEqual(searches, ["brainy.example:executive", "brainy.example:senior"]);
+  assert.equal(ct.full_name, "Lena Park");
+  assert.equal(ct.role_label, "Head of Security");
+  assert.equal(ct.email, "lena@brainy.example");
+  assert.ok(["contact_identified", "outreach_pending_approval"].includes(company.status), company.status);
+
+  searches.length = 0;
+  const again = await find("brainy.example");
+  assert.deepEqual(searches, [], "a re-run must not search Hunter again");
+  assert.equal(again.ct.email, "lena@brainy.example");
+});
+
+test("an email on another domain is never used", async () => {
+  const { ct, company } = await find("founded.example");
+  assert.equal(ct.full_name, "Sam Lee");
+  assert.equal(ct.role_label, "Founder");
+  assert.equal(ct.email, null);
+  assert.equal(company.status, "contact_unavailable");
+  assert.match(ct.alternatives, /not on founded\.example/);
+});
