@@ -1,6 +1,10 @@
 // Environment (secrets, integration endpoints) + editable settings stored in the DB.
 import { get, run, parseJSON } from "./db.ts";
 
+function gmailSend() {
+  return (process.env.SEND_VIA || "").trim().toLowerCase() === "gmail" && /@/.test(process.env.IMAP_USER || "") && Boolean((process.env.IMAP_PASS || "").trim());
+}
+
 export const env = {
   port: Number(process.env.PORT || 4317),
   groqKey: (process.env.GROQ_API_KEY || "").trim(),
@@ -14,13 +18,17 @@ export const env = {
   supabaseUrl: (process.env.SUPABASE_URL || "").replace(/\/+$/, ""),
   supabaseKey: process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || "",
   dealroomKey: process.env.DEALROOM_API_KEY || "",
-  smtp: process.env.SMTP_HOST
+  // SEND_VIA=gmail: send through the same Gmail inbox the app reads replies from (its IMAP
+  // sign-in, smtp.gmail.com), so emails come from and replies return to one address.
+  smtp: gmailSend()
+    ? { host: "smtp.gmail.com", port: 465, user: (process.env.IMAP_USER || "").trim(), pass: (process.env.IMAP_PASS || "").replace(/\s+/g, ""), secure: true }
+    : process.env.SMTP_HOST
     ? { host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT || 587), user: process.env.SMTP_USER || "", pass: process.env.SMTP_PASS || "", secure: process.env.SMTP_SECURE === "true" }
     : null,
   imap: (process.env.IMAP_HOST || "").trim() && (process.env.IMAP_USER || "").trim() && (process.env.IMAP_PASS || "").trim()
     ? { host: (process.env.IMAP_HOST || "").trim(), port: Number(process.env.IMAP_PORT || 993), user: (process.env.IMAP_USER || "").trim(), pass: (process.env.IMAP_PASS || "").replace(/\s+/g, ""), secure: process.env.IMAP_SECURE !== "false" }
     : null,
-  fromEmail: process.env.FROM_EMAIL || "growth@sprinto.example",
+  fromEmail: (gmailSend() ? (process.env.IMAP_USER || "").trim() : process.env.FROM_EMAIL) || "growth@sprinto.example",
   fromName: process.env.FROM_NAME || "Sprinto Growth",
   // Where replies should go: REPLY_TO_EMAIL, else the IMAP mailbox the app reads (if it's an address).
   replyTo: (process.env.REPLY_TO_EMAIL || (/@/.test(process.env.IMAP_USER || "") ? process.env.IMAP_USER : "") || "").trim(),
