@@ -94,7 +94,7 @@ All AI steps go through `src/llm.ts`, which calls Groq. Structured answers use `
 
 Every 5 minutes the inbox poller reads only the headers of new messages. A message is downloaded only when its headers tie it to one of our conversations: one of our message ids in In-Reply-To/References, a known contact's address, or (when exactly one conversation fits) a "Re:" of a subject we sent in the last 60 days. Other mail in the mailbox is never downloaded, stored or logged. Outgoing emails carry `REPLY_TO_EMAIL` (default `IMAP_USER`) as Reply-To, so replies reach the mailbox the app reads even while sending from Resend's test address. For Gmail use `imap.gmail.com` and an App Password.
 
-**One address for sending and replies:** set `SEND_VIA=gmail` and the app sends through `smtp.gmail.com` with the same Gmail sign-in it reads replies with (`IMAP_USER` / `IMAP_PASS`), so emails come from that Gmail address and replies return to it. `SMTP_*` and `FROM_EMAIL` are then ignored. Resend's test sender (`onboarding@resend.dev`) only delivers to the Resend account's own address; to send to anyone else through Resend, verify a domain there.
+**One address for sending and replies:** set `SEND_VIA=gmail` and the app sends through `smtp.gmail.com` with the same Gmail sign-in it reads replies with (`IMAP_USER` / `IMAP_PASS`), so emails come from that Gmail address and replies return to it. `SMTP_*` and `FROM_EMAIL` are then ignored. This is also chosen automatically when the inbox is a Google one and the only sender set up is Resend's test address; `SEND_VIA=smtp` keeps `SMTP_*`. Resend's test sender (`onboarding@resend.dev`) only delivers to the Resend account's own address; to send to anyone else through Resend, verify a domain there.
 
 ## HighLevel CRM and calendar
 

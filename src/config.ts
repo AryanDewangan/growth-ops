@@ -1,8 +1,16 @@
 // Environment (secrets, integration endpoints) + editable settings stored in the DB.
 import { get, run, parseJSON } from "./db.ts";
 
-function gmailSend() {
-  return (process.env.SEND_VIA || "").trim().toLowerCase() === "gmail" && /@/.test(process.env.IMAP_USER || "") && Boolean((process.env.IMAP_PASS || "").trim());
+/** Send through the Gmail inbox the app reads (SEND_VIA=gmail). Also chosen automatically when
+ *  the only other way out is Resend's test sender (onboarding@resend.dev), which delivers to no one
+ *  but the Resend account owner, and the inbox is a Google one. SEND_VIA=smtp keeps SMTP_* as set. */
+export function gmailSend(e: Record<string, string | undefined> = process.env) {
+  const via = (e.SEND_VIA || "").trim().toLowerCase();
+  const signIn = /@/.test(e.IMAP_USER || "") && Boolean((e.IMAP_PASS || "").trim());
+  if (!signIn || via === "smtp" || via === "resend") return false;
+  if (via === "gmail") return true;
+  const resendTestSender = /@resend\.dev\s*$/i.test(e.FROM_EMAIL || "") || !e.SMTP_HOST;
+  return resendTestSender && /(^|\.)gmail\.com$/i.test((e.IMAP_HOST || "").trim());
 }
 
 export const env = {

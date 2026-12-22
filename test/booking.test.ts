@@ -50,3 +50,14 @@ test("follow-ups carry the link only when the prospect is interested", async () 
   assert.ok(keen.body.includes(link), keen.body);
   assert.match(keen.rationale, /booking link added/);
 });
+
+test("sending: Gmail when asked, or when Resend's test sender is the only alternative", async () => {
+  const { gmailSend } = await import("../src/config.ts");
+  const gmail = { IMAP_HOST: "imap.gmail.com", IMAP_USER: "me@gmail.example", IMAP_PASS: "x" };
+  assert.equal(gmailSend({ ...gmail, SMTP_HOST: "smtp.resend.com", FROM_EMAIL: "onboarding@resend.dev" }), true);
+  assert.equal(gmailSend({ ...gmail, SMTP_HOST: "smtp.resend.com", FROM_EMAIL: "aryan@verified.example" }), false);
+  assert.equal(gmailSend({ ...gmail, SEND_VIA: "smtp", SMTP_HOST: "smtp.resend.com", FROM_EMAIL: "onboarding@resend.dev" }), false);
+  assert.equal(gmailSend({ ...gmail, SEND_VIA: "gmail", SMTP_HOST: "smtp.resend.com", FROM_EMAIL: "aryan@verified.example" }), true);
+  assert.equal(gmailSend({ IMAP_HOST: "imap.zoho.com", IMAP_USER: "a@z.example", IMAP_PASS: "x", FROM_EMAIL: "onboarding@resend.dev" }), false);
+  assert.equal(gmailSend({ SEND_VIA: "gmail" }), false, "no sign-in, no Gmail");
+});
