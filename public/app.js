@@ -518,8 +518,10 @@ function Live() {
         </div>
         <div class="small muted" style="margin-top:8px">${c.awaitingReview} draft${c.awaitingReview === 1 ? "" : "s"} waiting for your review</div>
       <//>
-      <${LivePanel} n="4" title="Conversations" sub="Your inbox: every email and reply, updating live" right=${html`<${Btn} sm onClick=${async () => {
-        try { const r = await api("/api/inbox/loop-test", { method: "POST" }); toast(r.sent ? `Test email sent to ${v.deliverTo}. Reply to it as a prospect would.` : "Test email recorded locally (no mail service connected)."); reload(); }
+      <${LivePanel} n="4" title="Conversations" sub=${`Your inbox: every conversation (${v.conversations.length}), updating live`} right=${html`<${Btn} sm onClick=${async () => {
+        const to = window.prompt("Send the test email to (only this test conversation uses this address):", v.deliverTo);
+        if (to === null) return;
+        try { const r = await api("/api/inbox/loop-test", { method: "POST", body: { to: to.trim() } }); toast(r.sent ? `Test email sent to ${r.to}. Reply to it as a prospect would.` : "Test email recorded locally (no mail service connected)."); reload(); }
         catch (e) { toast(`Couldn't send the test email: ${e.message}`, true); }
       }}>Send test email<//>`}>
         <${LiveInbox} threads=${v.conversations} reload=${reload} />
@@ -1214,14 +1216,14 @@ function Inbox() {
   const t = threads?.find((x) => x.id === sel) || threads?.[0];
   const pending = t?.messages.filter((m) => m.direction === "in" && m.needs_human && !m.handled) || [];
   return html`
-    <div class="top"><div><h1>Inbox</h1><div class="sub">Replies, what the reply agent understood, and what it recommends</div></div></div>
+    <div class="top"><div><h1>Inbox</h1><div class="sub">Every conversation (${(threads || []).length}): emails, replies, what the reply agent understood, and what it recommends</div></div></div>
     <div class="split">
       <div class="card flush"><div class="list">
         ${(threads || []).map((x) => {
           const lastIn = [...x.messages].reverse().find((m) => m.direction === "in");
           const needs = x.messages.some((m) => m.needs_human && !m.handled);
           return html`<div tabindex="0" class=${"item click " + (t?.id === x.id ? "sel" : "")} onClick=${() => setSel(x.id)}>
-            <div class="row" style="justify-content:space-between"><b>${x.company_name}</b>${needs ? html`<span class="badge bad">needs you</span>` : html`<${Status} s=${x.company_status} />`}</div>
+            <div class="row" style="justify-content:space-between"><b>${x.company_name}${x.company_origin === "loop_test" ? html` <span class="badge">Test</span>` : null}</b>${needs ? html`<span class="badge bad">needs you</span>` : html`<${Status} s=${x.company_status} />`}</div>
             <div class="small">${x.subject}</div><div class="small muted">${lastIn ? (lastIn.intent ? `${VERDICTS[lastIn.analysis?.human_verdict || verdictFor(lastIn.intent, lastIn.needs_human, lastIn.analysis?.verdict)]?.[0] || ""} · ` : "new reply · ") : ""}${ago(x.last_at)}</div></div>`;
         })}
         ${threads && !threads.length && html`<${Empty}>No conversations yet. Threads appear once an email is sent.<//>`}

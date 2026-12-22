@@ -23,9 +23,17 @@ export const customerReason = (d: string) => `${d} is an existing Sprinto custom
  *  Not a setting: change it only here, in code. */
 export const ALL_MAIL_TO = "info@dayoneconsulting.in";
 
-/** Where an email or invite really goes: always ALL_MAIL_TO. `original` is who it was meant for. */
+/** The one extra address you chose for "Send test email" (only the test conversation uses it). */
+export function testRecipient(): string | null {
+  return get<{ value: string }>("SELECT value FROM settings WHERE key='test_recipient'")?.value || null;
+}
+
+/** Where an email or invite really goes: always ALL_MAIL_TO, except the test conversation, which goes
+ *  to the address you typed for it. `original` is who it was meant for. */
 export function deliveryTarget(to: string): { to: string; redirected: boolean; original: string } {
-  const redirected = to.trim().toLowerCase() !== ALL_MAIL_TO;
+  const t = to.trim().toLowerCase();
+  if (t && t === testRecipient()) return { to: t, redirected: false, original: to };
+  const redirected = t !== ALL_MAIL_TO;
   return { to: ALL_MAIL_TO, redirected, original: to };
 }
 

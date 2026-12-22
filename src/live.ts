@@ -68,7 +68,7 @@ function conversations() {
   const threads = all<any>(`SELECT t.id, t.subject, t.state, t.followups_sent, c.id company_id, c.name company_name, c.status company_status, c.origin company_origin,
       ct.full_name contact_name, ct.email contact_email, (SELECT MAX(m.id) FROM messages m WHERE m.thread_id=t.id) last_id
     FROM threads t JOIN companies c ON c.id=t.company_id LEFT JOIN contacts ct ON ct.id=t.contact_id
-    WHERE EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=t.id) ORDER BY last_id DESC LIMIT 25`);
+    WHERE EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=t.id) ORDER BY last_id DESC`); // every conversation, newest first
   return threads.map((t) => ({
     ...t,
     messages: all<any>(`SELECT id, direction, from_addr, to_addr, subject, substr(body,1,2000) body, at, delivery, intent, needs_human, handled, handled_note, analysis

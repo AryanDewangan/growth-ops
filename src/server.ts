@@ -393,9 +393,10 @@ route("POST", "/api/drafts/:id/reject", (req) => {
 // ---------- inbox ----------
 route("GET", "/api/inbox", () =>
   all<any>(
-    `SELECT t.*, c.name company_name, c.status company_status, ct.full_name contact_name, ct.email contact_email,
+    `SELECT t.*, c.name company_name, c.status company_status, c.origin company_origin, ct.full_name contact_name, ct.email contact_email,
        (SELECT MAX(at) FROM messages m WHERE m.thread_id=t.id) last_at
-     FROM threads t JOIN companies c ON c.id=t.company_id LEFT JOIN contacts ct ON ct.id=t.contact_id ORDER BY last_at DESC`,
+     FROM threads t JOIN companies c ON c.id=t.company_id LEFT JOIN contacts ct ON ct.id=t.contact_id
+     WHERE EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=t.id) ORDER BY (SELECT MAX(m.id) FROM messages m WHERE m.thread_id=t.id) DESC`,
   ).map((t) => ({ ...t, messages: all<any>("SELECT * FROM messages WHERE thread_id=? ORDER BY id", [t.id]).map((m) => ({ ...m, analysis: parseJSON(m.analysis, null) })) })),
 );
 /** Bring new replies into the Inbox now (the open Inbox and Live pages call this). Mail only, no tokens;
@@ -418,8 +419,12 @@ route("POST", "/api/inbox/reply", async (req) => {
 });
 // Inbox loop test: one real email to the test inbox, on an isolated thread whose replies are only recorded.
 const LOOP_DOMAIN = "inbox-loop-test.example.com";
-route("POST", "/api/inbox/loop-test", async () => {
-  const to = ALL_MAIL_TO;
+route("POST", "/api/inbox/loop-test", async (req) => {
+  // Goes to info@ by default, or to one address you type (only this test conversation uses it).
+  const asked = String(req.body?.to || "").trim().toLowerCase();
+  if (asked && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(asked)) throw new HttpError(400, "That isn't an email address");
+  const to = asked || ALL_MAIL_TO;
+  run("INSERT INTO settings (key, value) VALUES ('test_recipient', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [to === ALL_MAIL_TO ? "" : to]);
   if (!env.imap) throw new HttpError(400, "IMAP is not configured");
   let c = get<any>("SELECT id FROM companies WHERE domain=?", [LOOP_DOMAIN]);
   const companyId = c ? c.id : insert("companies", { name: "Inbox test", domain: LOOP_DOMAIN, website: `https://${LOOP_DOMAIN}`, origin: "loop_test", status: "email_sent", description: "Internal test record: a test conversation with your own inbox" });
@@ -436,7 +441,7 @@ route("POST", "/api/inbox/loop-test", async () => {
   const { messageId, delivery } = await sendEmail({ to, subject, body });
   insert("messages", { thread_id: threadId, direction: "out", from_addr: env.fromEmail, to_addr: to, subject, body, message_id: messageId, delivery });
   run("UPDATE threads SET last_outbound_at=datetime('now') WHERE id=?", [threadId]);
-  return { sent: delivery === "smtp", delivery, threadId, subject, replyTo: Boolean(env.replyTo) };
+  return { sent: delivery === "smtp", delivery, threadId, subject, to, replyTo: Boolean(env.replyTo) };
 });
 route("GET", "/api/inbox/loop-test", () => all<any>("SELECT m.thread_id, m.direction, m.subject, m.message_id, m.in_reply_to, m.at FROM messages m JOIN threads t ON t.id=m.thread_id JOIN companies c ON c.id=t.company_id WHERE c.origin='loop_test' ORDER BY m.id"));
 
