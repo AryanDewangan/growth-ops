@@ -1,6 +1,6 @@
 import { liveView } from "./live.ts";
 import { enforceWorkWindow, isWorking, workWindow } from "./workWindow.ts";
-import { ALL_MAIL_TO } from "./guardrails.ts";
+import { ALL_MAIL_TO, isProspectAddress } from "./guardrails.ts";
 import { startGithubWorker } from "./integrations/github.ts";
 // HTTP API + dashboard. Binds to localhost only.
 import http from "node:http";
@@ -428,6 +428,7 @@ route("POST", "/api/inbox/loop-test", async (req) => {
   const asked = String(req.body?.to || "").trim().toLowerCase();
   if (asked && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(asked)) throw new HttpError(400, "That isn't an email address");
   const to = asked || ALL_MAIL_TO;
+  if (to !== ALL_MAIL_TO && isProspectAddress(to)) throw new HttpError(400, "That address belongs to a prospect. Prospects are only ever emailed at " + ALL_MAIL_TO + ".");
   if (!env.imap) throw new HttpError(400, "IMAP is not configured");
   let c = get<any>("SELECT id FROM companies WHERE domain=?", [LOOP_DOMAIN]);
   const companyId = c ? c.id : insert("companies", { name: "Inbox test", domain: LOOP_DOMAIN, website: `https://${LOOP_DOMAIN}`, origin: "loop_test", status: "email_sent", description: "Internal test record: a test conversation with your own inbox" });

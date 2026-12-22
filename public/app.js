@@ -516,7 +516,7 @@ function Live() {
           <div class="ctr"><div class="stat">${c.meetingsBooked}</div><div class="stat-label">Meetings booked</div></div>
           <div class="ctr"><div class="stat">${hrs(c.medianReplyHours)}</div><div class="stat-label">Median reply time${c.repliesTimed ? ` (${c.repliesTimed})` : ""}</div></div>
         </div>
-        <div class="small muted" style="margin-top:8px">${c.awaitingReview} draft${c.awaitingReview === 1 ? "" : "s"} waiting for your review</div>
+        <div class="small muted" style="margin-top:8px">${c.awaitingReview} draft${c.awaitingReview === 1 ? "" : "s"} waiting for your review${c.fromTests && (c.fromTests.emailsSent || c.fromTests.replies) ? ` · includes test conversations: ${c.fromTests.emailsSent} sent, ${c.fromTests.replies} replies` : ""}</div>
       <//>
       <${LivePanel} n="4" title="Conversations" sub=${`Your inbox: every conversation (${v.conversations.length}), updating live`} right=${html`<${Btn} sm onClick=${async () => {
         const to = window.prompt("Send the test email to (only this test conversation uses this address):", v.deliverTo);

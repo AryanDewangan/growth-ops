@@ -47,3 +47,16 @@ test("live view has all 8 panels with real records", () => {
   assert.equal(v.disagreement.score, 0);
   assert.equal(v.disagreement.n, 1);
 });
+
+test("counters include test conversations (what Conversations shows) and say how many were tests", () => {
+  const before = liveView().counters;
+  const loop = insert("companies", { name: "Inbox test", domain: "inbox-loop-test.example.com", website: "https://inbox-loop-test.example.com", origin: "loop_test", status: "email_sent" });
+  const th = insert("threads", { company_id: loop, subject: "Inbox test", state: "replied" });
+  insert("messages", { thread_id: th, direction: "out", subject: "Inbox test", body: "Hi", message_id: "<t1@x>", at: "2026-12-02 10:00:00" });
+  insert("messages", { thread_id: th, direction: "in", subject: "Re: Inbox test", body: "Sounds good", message_id: "<t2@x>", at: "2026-12-02 10:30:00" });
+  const c = liveView().counters;
+  assert.equal(c.emailsSent, before.emailsSent + 1);
+  assert.equal(c.replies, before.replies + 1);
+  assert.deepEqual(c.fromTests, { emailsSent: 1, replies: 1, meetingsBooked: 0 });
+  assert.equal(c.repliesTimed, before.repliesTimed + 1);
+});

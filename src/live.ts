@@ -48,19 +48,29 @@ function reviewQueue() {
 }
 
 function counters() {
-  const out = get<{ n: number }>(`SELECT count(*) n FROM messages m JOIN threads t ON t.id=m.thread_id JOIN companies c ON c.id=t.company_id WHERE m.direction='out' AND ${NOT_TEST}`)!.n;
-  const inn = get<{ n: number }>(`SELECT count(*) n FROM messages m JOIN threads t ON t.id=m.thread_id JOIN companies c ON c.id=t.company_id WHERE m.direction='in' AND ${NOT_TEST}`)!.n;
-  const booked = get<{ n: number }>(`SELECT count(*) n FROM meetings m JOIN companies c ON c.id=m.company_id WHERE m.status IN ('booked','completed') AND ${NOT_TEST}`)!.n;
-  // Reply time: per thread, from our first email to their first reply after it.
+  // Counts everything shown in Conversations, test conversations included (and says how many were tests).
+  const msgs = all<any>(`SELECT m.thread_id, m.direction, m.at, c.origin FROM messages m JOIN threads t ON t.id=m.thread_id JOIN companies c ON c.id=t.company_id ORDER BY m.id`);
+  const isTest = (m: any) => m.origin === "loop_test";
+  const out = msgs.filter((m) => m.direction === "out");
+  const inn = msgs.filter((m) => m.direction === "in");
+  const booked = all<any>(`SELECT c.origin FROM meetings m JOIN companies c ON c.id=m.company_id WHERE m.status IN ('booked','completed')`);
+  // Reply time: per conversation, from our first email to their first reply after it.
+  const first = new Map<number, string>();
   const hours: number[] = [];
-  for (const t of all<any>(`SELECT t.id FROM threads t JOIN companies c ON c.id=t.company_id WHERE ${NOT_TEST}`)) {
-    const first = get<any>("SELECT at FROM messages WHERE thread_id=? AND direction='out' ORDER BY id LIMIT 1", [t.id]);
-    if (!first) continue;
-    const reply = get<any>("SELECT at FROM messages WHERE thread_id=? AND direction='in' AND at>=? ORDER BY at LIMIT 1", [t.id, first.at]);
-    if (reply) hours.push((ts(reply.at) - ts(first.at)) / 3600000);
+  const timed = new Set<number>();
+  for (const m of msgs) {
+    if (m.direction === "out" && !first.has(m.thread_id)) first.set(m.thread_id, m.at);
+    else if (m.direction === "in" && first.has(m.thread_id) && !timed.has(m.thread_id) && ts(m.at) >= ts(first.get(m.thread_id)!)) {
+      timed.add(m.thread_id);
+      hours.push((ts(m.at) - ts(first.get(m.thread_id)!)) / 3600000);
+    }
   }
   const awaiting = get<{ n: number }>("SELECT count(*) n FROM drafts d JOIN companies c ON c.id=d.company_id WHERE d.status='pending_approval' AND " + NOT_TEST)!.n;
-  return { emailsSent: out, replies: inn, replyRate: out ? Math.round((inn / out) * 100) : null, meetingsBooked: booked, medianReplyHours: median(hours), repliesTimed: hours.length, awaitingReview: awaiting };
+  return {
+    emailsSent: out.length, replies: inn.length, replyRate: out.length ? Math.round((inn.length / out.length) * 100) : null,
+    meetingsBooked: booked.length, medianReplyHours: median(hours), repliesTimed: hours.length, awaitingReview: awaiting,
+    fromTests: { emailsSent: out.filter(isTest).length, replies: inn.filter(isTest).length, meetingsBooked: booked.filter(isTest).length },
+  };
 }
 
 /** The inbox on the Live page: every conversation, newest activity first, with its whole thread. */

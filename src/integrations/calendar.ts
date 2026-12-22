@@ -164,7 +164,8 @@ export function buildIcs(ev: { uid: string; title: string; startUtc: string; end
     `SUMMARY:${esc(ev.title)}`,
     `DESCRIPTION:${esc(ev.description)}`,
     `ORGANIZER;CN=${esc(ev.organizerName)}:mailto:${ev.organizer}`,
-    ...ev.attendees.map((a) => `ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${a}`),
+    // The invite file names only the address it is delivered to, never the prospect's own email.
+    ...[...new Set(ev.attendees.map((a) => deliveryTarget(a).to))].map((a) => `ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${a}`),
     "STATUS:CONFIRMED",
     "END:VEVENT",
     "END:VCALENDAR",

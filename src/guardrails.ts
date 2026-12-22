@@ -23,9 +23,17 @@ export const customerReason = (d: string) => `${d} is an existing Sprinto custom
  *  Not a setting: change it only here, in code. */
 export const ALL_MAIL_TO = "info@dayoneconsulting.in";
 
-/** An address you typed for "Send test email": a contact of the internal test record. Only test conversations use it. */
+/** An address you typed for "Send test email": a contact of the internal test record. Only test conversations use it.
+ *  An address that belongs to any real prospect is never a test address. */
 export function isTestAddress(email: string): boolean {
-  return Boolean(get("SELECT 1 FROM contacts ct JOIN companies c ON c.id=ct.company_id WHERE c.origin='loop_test' AND lower(ct.email)=?", [email]));
+  const e = email.trim().toLowerCase();
+  if (isProspectAddress(e)) return false;
+  return Boolean(get("SELECT 1 FROM contacts ct JOIN companies c ON c.id=ct.company_id WHERE c.origin='loop_test' AND lower(ct.email)=?", [e]));
+}
+
+/** True when a real prospect's contact (any company that isn't the internal test record) has this address. */
+export function isProspectAddress(email: string): boolean {
+  return Boolean(get("SELECT 1 FROM contacts ct JOIN companies c ON c.id=ct.company_id WHERE c.origin IS NOT 'loop_test' AND lower(ct.email)=?", [email.trim().toLowerCase()]));
 }
 
 /** Where an email or invite really goes: always ALL_MAIL_TO, except the test conversation, which goes
