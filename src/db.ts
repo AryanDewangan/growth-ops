@@ -349,6 +349,12 @@ CREATE TABLE IF NOT EXISTS scraper_usage (
 
 -- Ledger of external side effects (emails, invites, CRM writes). A retried
 -- operation finds its key here and returns the stored result instead of acting twice.
+CREATE TABLE IF NOT EXISTS suppressions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE,
+  company_id INTEGER, reason TEXT NOT NULL,
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS actions (
   idempotency_key TEXT PRIMARY KEY,
   kind TEXT NOT NULL, status TEXT NOT NULL, result TEXT,

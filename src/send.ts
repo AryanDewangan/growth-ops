@@ -1,6 +1,6 @@
 // Approval and delivery of drafts. The only path by which email leaves the system.
 // First-touch emails can only be sent by the Growth Lead; nothing automated may send them.
-import { existingCustomer, customerReason, deliveryTarget } from "./guardrails.ts";
+import { existingCustomer, customerReason, deliveryTarget, suppressed } from "./guardrails.ts";
 import { get, insert, run, update, once, parseJSON } from "./db.ts";
 import { getSettings, env } from "./config.ts";
 import { sendEmail, newMessageId } from "./integrations/mail.ts";
@@ -29,6 +29,12 @@ export async function approveAndSend(draftId: number, final: { subject?: string;
   const contact = get<any>("SELECT * FROM contacts WHERE id=?", [draft.contact_id]);
   if (!draft.contact_id) throw new Error("This is an early draft with no recipient yet. Qualify the company and get a contact with an email (the app finds one, or add it on the company page); the draft is then addressed to them and can be sent.");
   if (!contact?.email) throw new Error("contact has no email address");
+  const blocked = suppressed(contact.email);
+  if (blocked) {
+    const why = `${contact.email} ${blocked} and is on the suppression list: no more emails to this address.`;
+    update("drafts", draftId, { status: "rejected", error: why });
+    throw new Error(why);
+  }
   const companyDomain = get<{ domain: string }>("SELECT domain FROM companies WHERE id=?", [draft.company_id])?.domain;
   const customer = existingCustomer(companyDomain) || existingCustomer(contact.email);
   if (customer) {

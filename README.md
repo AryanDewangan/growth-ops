@@ -40,6 +40,23 @@ One-time setup: `DATABASE_URL` in `.env`, then `node --env-file=.env scripts/cop
 Vercel env vars = your `.env` plus `LIVE_PASSWORD` and `GH_DISPATCH_TOKEN`; GitHub secret `APP_ENV` =
 the whole `.env` file.
 
+## Reply eval (MU-AIAS Session 5)
+
+Every reply is read as **interested**, **not interested** or **needs a human** (auto-replies are
+"no reply"); the Inbox and Live pages show that reading on each reply. `evals/replies/` holds 29
+test cases built from the Session 5 reply table and Demo Day prospects (warm buyers, polite and
+sarcastic declines, deferrals, referrals, price questions, prompt injection), each with a severity.
+The harness runs the real reply agent on a throwaway database with nothing connected, checks what
+it read and what it then did (declines closed and added to the suppression list; unclear replies
+routed to a human with nothing sent), and writes `evals/reports/replies-<reader>.md`. One critical
+failure means do not ship.
+
+```
+npm run eval:replies                    # rules reader, no tokens
+npm run eval:replies -- --groq          # the Groq reader (uses Groq tokens)
+npm run eval:replies -- --groq --judge  # plus an LLM judge on the soft cases
+```
+
 ## The agents
 
 | # | Agent | What it does |

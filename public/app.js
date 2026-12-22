@@ -415,6 +415,7 @@ function LiveDraft({ d, open, onToggle, onDone }) {
 
 function Live() {
   const [v, reload] = useData("/api/live", [], 4000);
+  useInboxFetch(reload);
   const [openDraft, setOpenDraft] = useState(null);
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
@@ -464,7 +465,7 @@ function Live() {
       <${LivePanel} n="5" title="Agent's reading" sub="The label, the reason, the exact words">
         ${!v.readings.length && html`<${Empty}>No replies read yet. Each reply will show the agent's label, why, and the words it based that on.<//>`}
         ${v.readings.map((r) => html`<div class="reading">
-          <div class="row" style="justify-content:space-between;gap:8px"><span><span class=${"badge " + (r.needsHuman ? "warn" : "violet")}>${pretty(r.label)}</span> <b class="small">${r.company_name}</b></span><span class="small muted">${r.confidence} confidence · ${r.by}</span></div>
+          <div class="row" style="justify-content:space-between;gap:8px"><span><${ReplyVerdict} v=${verdictFor(r.label, r.needsHuman, r.verdict)} /> <span class="badge">${pretty(r.label)}</span> <b class="small">${r.company_name}</b></span><span class="small muted">${r.confidence} confidence · ${r.by}</span></div>
           <blockquote>“${r.quote || r.body}”</blockquote>
           <div class="small"><b>Why:</b> ${r.reason}</div>
           <div class="small muted"><b>Did:</b> ${r.needsHuman ? "Waiting for you" : r.action}</div>
@@ -1009,11 +1010,38 @@ function Company({ id }) {
     <//>`}`;
 }
 
+/** The three-way reading of a reply (plus auto-replies). Older readings without one are mapped the same way. */
+const VERDICTS = { interested: ["Interested", "ok"], not_interested: ["Not interested", "bad"], needs_human: ["Needs you", "warn"], no_reply: ["Auto-reply", "info"] };
+function verdictFor(intent, needsHuman, stored) {
+  if (stored) return stored;
+  if (!intent) return null;
+  if (intent === "out_of_office") return "no_reply";
+  if (needsHuman) return "needs_human";
+  if (intent === "not_interested" || intent === "unsubscribe") return "not_interested";
+  if (["interested", "scheduling_answer", "product_question"].includes(intent)) return "interested";
+  return "needs_human";
+}
+function ReplyVerdict({ v }) {
+  if (!v || !VERDICTS[v]) return null;
+  return html`<span class=${"badge " + VERDICTS[v][1]}>${VERDICTS[v][0]}</span>`;
+}
+/** While the Inbox or Live page is open, bring new replies in (mail only; the server allows one check per 30 s). */
+function useInboxFetch(reload) {
+  useEffect(() => {
+    let off = false;
+    const go = () => api("/api/inbox/fetch", { method: "POST" }).then((r) => { if (!off && r.matched) reload(); }).catch(() => {});
+    go();
+    const t = setInterval(go, 30000);
+    return () => { off = true; clearInterval(t); };
+  }, []);
+}
+
 function Message({ m }) {
   const a = m.analysis;
   return html`<div>
     <div class=${"msg " + m.direction}><div class="head"><span>${m.direction === "out" ? `To ${m.to_addr}` : `From ${m.from_addr}`} · ${m.subject}</span><span>${fmt(m.at)}${m.delivery === "local" ? " · local outbox" : ""}</span></div>${m.body}</div>
-    ${a && html`<div class="analysis"><b>Agent read this as: ${a.intent.replace(/_/g, " ")}</b> <span class="badge">${a.confidence}</span> <span class="badge">${a.by}</span>${m.needs_human && !m.handled ? html` <span class="badge bad">needs you</span>` : null}
+    ${!a && m.direction === "in" && html`<div class="analysis small muted">Not read yet. The reply agent reads new replies while it is working (the hour after Scan for companies).</div>`}
+    ${a && html`<div class="analysis"><${ReplyVerdict} v=${verdictFor(a.intent, m.needs_human, a.verdict)} /> <b>Agent read this as: ${a.intent.replace(/_/g, " ")}</b> <span class="badge">${a.confidence}</span> <span class="badge">${a.by}</span>${m.needs_human && !m.handled ? html` <span class="badge bad">needs you</span>` : null}
       <div>${a.summary}</div>
       <div class="small"><b>Recommended:</b> ${a.recommended_action}</div>
       ${a.questions?.length ? html`<div class="small">${a.questions.map((q) => html`<div>Q: ${q.question} — ${q.answerable_from_kb ? html`<span class="badge ok">answerable</span>` : html`<span class="badge bad">not in verified facts</span>`}</div>`)}</div>` : null}
@@ -1124,6 +1152,7 @@ function DraftEditor({ d, onDone }) {
 // ---------------- Inbox ----------------
 function Inbox() {
   const [threads, reload] = useData("/api/inbox", [], 6000);
+  useInboxFetch(reload);
   const [sel, setSel] = useState(null);
   const [reply, setReply] = useState("");
   const t = threads?.find((x) => x.id === sel) || threads?.[0];
@@ -1137,7 +1166,7 @@ function Inbox() {
           const needs = x.messages.some((m) => m.needs_human && !m.handled);
           return html`<div tabindex="0" class=${"item click " + (t?.id === x.id ? "sel" : "")} onClick=${() => setSel(x.id)}>
             <div class="row" style="justify-content:space-between"><b>${x.company_name}</b>${needs ? html`<span class="badge bad">needs you</span>` : html`<${Status} s=${x.company_status} />`}</div>
-            <div class="small">${x.subject}</div><div class="small muted">${lastIn?.intent ? `${lastIn.intent.replace(/_/g, " ")} · ` : ""}${ago(x.last_at)}</div></div>`;
+            <div class="small">${x.subject}</div><div class="small muted">${lastIn ? (lastIn.intent ? `${VERDICTS[verdictFor(lastIn.intent, lastIn.needs_human, lastIn.analysis?.verdict)]?.[0] || ""} · ` : "new reply · ") : ""}${ago(x.last_at)}</div></div>`;
         })}
         ${threads && !threads.length && html`<${Empty}>No conversations yet. Threads appear once an email is sent.<//>`}
       </div></div>

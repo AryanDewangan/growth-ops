@@ -32,7 +32,8 @@ export function tick(now = new Date()) {
   const dateKey = `${p.y}-${p.m + 1}-${p.d}`;
   const quarter = Math.floor(p.mm / 15);
   enqueue({ agent: "followup_agent", key: `followups:${dateKey}:${p.hh}:${quarter}`, maxAttempts: 1 });
-  if (env.imap && p.mm % 5 === 0) enqueue({ agent: "inbox_poller", key: `inbox:${dateKey}:${p.hh}:${p.mm}`, maxAttempts: 1 });
+  // Every minute while working, so a reply is read and answered within about a minute (MU-AIAS S5 p31).
+  if (env.imap) enqueue({ agent: "inbox_poller", key: `inbox:${dateKey}:${p.hh}:${p.mm}`, maxAttempts: 1 });
 }
 
 export function startScheduler() {

@@ -2,6 +2,7 @@
 // existing Sprinto customers are never researched or emailed, and in test mode every outgoing
 // email and invite goes to one fixed address (ALL_MAIL_TO) instead of the prospect.
 import { getSettings } from "./config.ts";
+import { get, run } from "./db.ts";
 
 const hostOf = (v: string) => v.trim().toLowerCase().replace(/^mailto:/, "").replace(/^.*@/, "").replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/:].*$/, "");
 
@@ -26,4 +27,13 @@ export const ALL_MAIL_TO = "blacklistgamers05@gmail.com";
 export function deliveryTarget(to: string): { to: string; redirected: boolean; original: string } {
   const redirected = to.trim().toLowerCase() !== ALL_MAIL_TO;
   return { to: ALL_MAIL_TO, redirected, original: to };
+}
+
+/** Suppression list (MU-AIAS S5 p17): an address that declined or opted out is never emailed again. */
+export function suppress(email: string, companyId: number | null, reason: string) {
+  run("INSERT OR IGNORE INTO suppressions (email, company_id, reason) VALUES (?,?,?)", [email.trim().toLowerCase(), companyId, reason]);
+}
+export function suppressed(email: string | null | undefined): string | null {
+  if (!email) return null;
+  return get<{ reason: string }>("SELECT reason FROM suppressions WHERE email=?", [email.trim().toLowerCase()])?.reason ?? null;
 }

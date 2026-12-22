@@ -21,7 +21,7 @@ import { promoteCandidate } from "./agents/discovery.ts";
 import { lintEmail } from "./agents/outreach.ts";
 import { listPreferences, activePreferences, learningMetrics, disagreementMetrics } from "./agents/learning.ts";
 import { crmView } from "./agents/crmOps.ts";
-import { ingestReply, resolveReply } from "./agents/replies.ts";
+import { ingestReply, resolveReply, fetchReplies } from "./agents/replies.ts";
 import { proposeSlots, bookMeeting, busyFor, schedCfg } from "./agents/scheduling.ts";
 import { approveAndSend, rejectDraft } from "./send.ts";
 import { validateSlot, formatIst } from "./scheduling-rules.ts";
@@ -398,6 +398,15 @@ route("GET", "/api/inbox", () =>
      FROM threads t JOIN companies c ON c.id=t.company_id LEFT JOIN contacts ct ON ct.id=t.contact_id ORDER BY last_at DESC`,
   ).map((t) => ({ ...t, messages: all<any>("SELECT * FROM messages WHERE thread_id=? ORDER BY id", [t.id]).map((m) => ({ ...m, analysis: parseJSON(m.analysis, null) })) })),
 );
+/** Bring new replies into the Inbox now (the open Inbox and Live pages call this). Mail only, no tokens;
+ * at most once every 30 seconds, whoever asks. The agent reads them while it is working. */
+route("POST", "/api/inbox/fetch", async () => {
+  if (!env.imap) return { configured: false };
+  const last = Number(get<{ value: string }>("SELECT value FROM settings WHERE key='inbox_fetch_at'")?.value || 0);
+  if (Date.now() - last < 30000) return { configured: true, skipped: true, working: isWorking() };
+  run("INSERT INTO settings (key, value) VALUES ('inbox_fetch_at', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [String(Date.now())]);
+  return { configured: true, working: isWorking(), ...(await fetchReplies()) };
+});
 /** Paste a reply (or simulate one in local mode). It goes through the same pipeline as IMAP mail. */
 route("POST", "/api/inbox/reply", (req) => {
   const t = get<any>("SELECT t.*, ct.email FROM threads t LEFT JOIN contacts ct ON ct.id=t.contact_id WHERE t.id=?", [Number(req.body.threadId)]);

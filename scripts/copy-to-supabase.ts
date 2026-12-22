@@ -23,7 +23,7 @@ const local = new DatabaseSync(file, { readOnly: true });
 const TABLES = [
   "settings", "runs", "tasks", "task_attempts", "agent_log", "candidates", "companies", "company_sources", "evidence",
   "source_checks", "contacts", "threads", "meetings", "drafts", "messages", "calendar_events", "crm_records", "crm_activities",
-  "status_history", "edits", "preferences", "approved_examples", "icp_scans", "scraper_usage", "actions",
+  "status_history", "edits", "preferences", "approved_examples", "icp_scans", "scraper_usage", "actions", "suppressions",
 ];
 const force = process.argv.includes("--force");
 const existing = get<{ n: number }>("SELECT COUNT(*) n FROM companies")!.n;

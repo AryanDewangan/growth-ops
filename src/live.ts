@@ -78,6 +78,7 @@ function readings() {
       id: m.id, company_id: m.company_id, company_name: m.company_name, from: m.from_addr, at: m.at,
       label: m.intent || a.intent, reason: a.why || a.summary, summary: a.summary, quote: a.quote || null, body: m.body,
       confidence: a.confidence, by: a.by, needsHuman: Boolean(m.needs_human), action: m.handled_note || a.recommended_action,
+      verdict: a.verdict || null,
     };
   });
 }

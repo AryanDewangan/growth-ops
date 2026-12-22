@@ -12,7 +12,8 @@
     "dev": "node --env-file-if-exists=.env --watch src/server.ts",
     "test": "node --test test/*.test.ts",
     "discover": "node --env-file-if-exists=.env src/cli.ts discover",
-    "worker:once": "node --env-file-if-exists=.env src/cli.ts drain"
+    "worker:once": "node --env-file-if-exists=.env src/cli.ts drain",
+    "eval:replies": "node evals/replies/run.ts"
   },
   "dependencies": {
     "cheerio": "^1.2.0",
