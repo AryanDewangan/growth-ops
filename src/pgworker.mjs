@@ -72,6 +72,7 @@ function closeWhenIdle() {
 }
 
 port.on("message", async (m) => {
+  clearTimeout(idleTimer); // never close the connection while a query runs
   let reply;
   try {
     if (!client) client = await connect();
