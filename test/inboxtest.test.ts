@@ -66,3 +66,12 @@ test("Send test email to an address you type: only the test conversation goes th
   run("UPDATE settings SET value='' WHERE key='test_recipient'");
   assert.equal(deliveryTarget("me@test.example").to, ALL_MAIL_TO);
 });
+
+test("a reply saved just before a crash (no reading job) is read on the next inbox check", async () => {
+  const { fetchReplies } = await import("../src/agents/replies.ts");
+  const { tid } = testThread();
+  const id = insert("messages", { thread_id: tid, direction: "in", from_addr: ALL_MAIL_TO, to_addr: "a@x.example", subject: "Re: Inbox test", body: "Sounds good, let's talk next week", message_id: `<stranded-${tid}@x.example>`, at: new Date().toISOString().replace("T", " ").slice(0, 19) });
+  await fetchReplies();
+  assert.equal(JSON.parse(get<any>("SELECT analysis FROM messages WHERE id=?", [id]).analysis).verdict, "interested");
+  assert.equal(get<any>("SELECT status FROM drafts WHERE thread_id=? AND kind='scheduling'", [tid])?.status, "sent");
+});

@@ -483,6 +483,12 @@ export async function fetchReplies() {
     if (r.matched) matched++;
     if (r.test && r.taskId) await runNow(r.taskId);
   }
+  // A reply saved just before a crash may have no reading job yet: queue it now (the key makes this a no-op otherwise).
+  for (const m of all<any>(`SELECT m.id, t.company_id, c.origin FROM messages m JOIN threads t ON t.id=m.thread_id JOIN companies c ON c.id=t.company_id
+      WHERE m.direction='in' AND m.analysis IS NULL AND m.at > datetime('now','-7 days')`)) {
+    const taskId = enqueue({ agent: "reply_agent", companyId: m.company_id, input: { messageId: m.id }, key: `reply:${m.id}` });
+    if (taskId && m.origin === "loop_test") await runNow(taskId);
+  }
   return { fetched: mails.length, matched, bounced };
 }
 async function pollReplies(ctx: TaskCtx) {

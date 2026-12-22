@@ -9,7 +9,7 @@ const flag = new Int32Array(sab);
 /** @type {{ query(sql: string, values?: any[]): Promise<{ rows: any[]; rowCount: number }>, exec(sql: string): Promise<void> } | null} */
 let client = null;
 
-async function connect() {
+async function connect(attempt = 0) {
   if (url.startsWith("pglite:")) {
     // In-memory Postgres for the test suite.
     const { PGlite } = await import("@electric-sql/pglite");
@@ -33,7 +33,14 @@ async function connect() {
   c.on("error", () => {
     client = null; // dropped connection: reconnect on the next query
   });
-  await c.connect();
+  try {
+    await c.connect();
+  } catch (e) {
+    // Supabase's pooler allows a fixed number of clients: when it's full, wait and try again (a new client each time).
+    if (attempt >= 5 || !/max clients|too many|EMAXCONN/i.test(e.message || "")) throw e;
+    await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+    return connect(attempt + 1);
+  }
   await c.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
   await c.query(`SET search_path TO ${schema}, public`);
   await c.query(`SET TIME ZONE 'UTC'`);
@@ -45,7 +52,23 @@ async function connect() {
     exec: async (sql) => {
       await c.query(sql);
     },
+    end: () => c.end().catch(() => {}),
   };
+}
+
+// Close the connection after a short idle spell, so many app copies (Vercel instances, the
+// worker, a laptop) never hold all of Supabase's pooler slots while doing nothing.
+const IDLE_MS = 10000;
+let idleTimer = null;
+function closeWhenIdle() {
+  clearTimeout(idleTimer);
+  if (!client?.end) return; // in-memory test database: keep it
+  idleTimer = setTimeout(() => {
+    const c = client;
+    client = null;
+    c?.end?.();
+  }, IDLE_MS);
+  idleTimer.unref?.();
 }
 
 port.on("message", async (m) => {
@@ -57,9 +80,13 @@ port.on("message", async (m) => {
       reply = { rows: [], rowCount: 0 };
     } else reply = await client.query(m.sql, m.values);
   } catch (e) {
-    if (/terminat|ECONNRESET|Connection|closed/i.test(e.message || "")) client = null;
+    if (/terminat|ECONNRESET|Connection|closed/i.test(e.message || "")) {
+      client?.end?.();
+      client = null;
+    }
     reply = { error: e.message, code: e.code, detail: e.detail };
   }
+  closeWhenIdle();
   port.postMessage(reply);
   Atomics.store(flag, 0, 1);
   Atomics.notify(flag, 0);
