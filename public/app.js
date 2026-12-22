@@ -129,7 +129,6 @@ function Nav({ route, overview }) {
     ["", "Live", "live"],
     ["today", "Today", "today", needs ? html`<span class="count warn">${needs}</span>` : null],
     ["discovery", "Discovery", "discovery"],
-    ["scanner", "ICP Scanner", "scanner"],
     ["prospects", "Prospects", "prospects"],
     ["outreach", "Outreach", "outreach", o.pendingDrafts?.length ? html`<span class="count">${o.pendingDrafts.length}</span>` : null],
     ["inbox", "Inbox", "inbox", o.escalations?.length ? html`<span class="count warn">${o.escalations.length}</span>` : null],
@@ -399,13 +398,13 @@ function LiveDraft({ d, open, onToggle, onDone }) {
         <div class="row">
           <${Btn} sm kind="danger" onClick=${async () => { await api(`/api/drafts/${d.id}/reject`, { method: "POST", body: { reason: prompt("Why reject? (optional)") ?? "" } }); toast("Draft rejected"); onDone(); }}>Reject<//>
           ${changed && html`<${Btn} sm onClick=${async () => { await api(`/api/drafts/${d.id}/save`, { method: "POST", body: { subject, body } }); toast("Saved (not sent)"); }}>Save<//>`}
-          ${d.early ? html`<button class="btn sm" disabled title="Qualify the company and find a contact first">Needs a contact to send</button>`
+          ${d.needsQualifying ? html`<button class="btn sm" disabled title="Qualify the company first">Qualify to send</button>`
             : html`<button class="btn sm primary" onClick=${() => setConfirm(true)}>Send…</button>`}
         </div>
       </div>
     </div>`}
     ${confirm && html`<${Modal} title="Send this email?" onClose=${() => setConfirm(false)}>
-      <p>Delivered to <b class="mono">${d.deliverTo}</b> (demo), not to the prospect. Written for ${d.contact_name} at ${d.company_name}.</p>
+      <p>Delivered to <b class="mono">${d.deliverTo}</b> (fixed recipient), not to the prospect. Written for ${d.contact_name || "the team"} at ${d.company_name}.</p>
       <p class="small muted">Subject: ${subject} · ${diff}% changed from the agent's draft</p>
       <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" onClick=${() => setConfirm(false)}>Cancel</button>
         <${Btn} kind="primary" onClick=${async () => { const r = await api(`/api/drafts/${d.id}/approve`, { method: "POST", body: { subject, body, confirm: true } }); toast(r.delivery === "smtp" ? "Sent" : "Recorded (not sent by SMTP)"); setConfirm(false); onDone(); }}>Send<//></div>
@@ -742,167 +741,6 @@ function RunDetail({ run, reload, filter, setFilter }) {
   </div>`;
 }
 
-// ---------------- ICP Scanner ----------------
-const VERDICT = { icp_fit: ["ok", "ICP fit"], needs_review: ["warn", "Review"], not_fit: ["", "Not a fit"] };
-const Verdict = ({ v }) => (v ? html`<span class=${"badge " + VERDICT[v][0]}>${VERDICT[v][1]}</span>` : null);
-const MARK = { pass: "✓", fail: "✕", unknown: "?" };
-const SERIES_NAME = { pre_seed: "Pre-seed", seed: "Seed", pre_series_a: "Pre-Series A", series_a: "Series A", pre_series_b: "Pre-Series B", series_b: "Series B", pre_series_c: "Pre-Series C", "series_c+": "Series C+" };
-const HEADCOUNTS = ["1-10", "11-50", "51-200", "201-500", "501-1000", "1001-5000", "5001-10000", "10001+"];
-const money = (n) => (n == null ? null : n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `$${Math.round(n / 1e6)}M` : `$${Math.round(n / 1e3)}K`);
-
-const CheckCell = ({ c }) => (c ? html`<span class=${"check " + c.status} title=${c.detail}><b aria-hidden="true">${MARK[c.status]}</b>${c.value || (c.status === "unknown" ? "unknown" : c.status === "pass" ? "yes" : "no")}</span>` : html`<span class="muted">—</span>`);
-
-function SignalBars({ s2 }) {
-  if (!s2) return html`<span class="muted">—</span>`;
-  return html`<div class="sigbars" role="img" aria-label=${s2.scores.map((sc) => `${sigName(sc)} ${sc.points} of ${sigMax(sc)}`).join(", ")}>${s2.scores.map((sc) => html`<div title=${`${sigName(sc)}: ${sc.points}/${sigMax(sc)}${sc.basis ? ` · ${sc.basis}` : ""}`}><span class="col"><i style=${`height:${(sc.points / sigMax(sc)) * 100}%`}></i></span><em>${SIG_SHORT[sc.signal] || sigName(sc)[0]}</em></div>`)}</div>`;
-}
-
-function HunterFilters({ sc, onSaved }) {
-  const [edit, setEdit] = useState(false);
-  const [f, setF] = useState(null);
-  useEffect(() => setF(JSON.parse(JSON.stringify(sc.hunter))), [sc]);
-  if (!f) return null;
-  const set = (k, v) => setF({ ...f, [k]: v });
-  const toggle = (k, v) => set(k, f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v]);
-  const list = (v) => v.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
-  if (!edit) return html`<div class="filters">
-    <div><span>Industries</span>${f.industries.map((x) => html`<i>${x}</i>`)}</div>
-    <div><span>Headcount</span>${f.headcount.map((x) => html`<i>${x}</i>`)}</div>
-    <div><span>Keywords</span>${f.keywords.map((x) => html`<i>${x}</i>`)}<small>match ${f.keywordsMatch}</small></div>
-    <div><span>Funding</span>${f.fundingSeries.map((x) => html`<i>${SERIES_NAME[x] || x}</i>`)}<small>${f.fundedWithinDays ? `last ${f.fundedWithinDays} days · ` : ""}paid Hunter plans</small></div>
-    <div><span>Location</span>${f.countries.length ? f.countries.map((x) => html`<i>${x}</i>`) : html`<small>anywhere</small>`}</div>
-    <button class="linkbtn" onClick=${() => setEdit(true)}>Edit filters</button>
-  </div>`;
-  return html`<div class="filters-edit">
-    <label>Industries (Hunter names, one per line)</label><textarea rows="4" value=${f.industries.join("\n")} onInput=${(e) => set("industries", list(e.target.value))}></textarea>
-    <label>Headcount</label><div class="chips">${HEADCOUNTS.map((x) => html`<button class=${"chip " + (f.headcount.includes(x) ? "on" : "")} onClick=${() => toggle("headcount", x)}>${x}</button>`)}</div>
-    <div class="grid g2"><div><label>Keywords (comma separated)</label><input value=${f.keywords.join(", ")} onInput=${(e) => set("keywords", list(e.target.value))} /></div>
-      <div><label>Keywords must match</label><select value=${f.keywordsMatch} onChange=${(e) => set("keywordsMatch", e.target.value)}><option value="any">any keyword</option><option value="all">all keywords</option></select></div></div>
-    <label>Funding series (paid Hunter plans)</label><div class="chips">${Object.entries(SERIES_NAME).map(([k, v]) => html`<button class=${"chip " + (f.fundingSeries.includes(k) ? "on" : "")} onClick=${() => toggle("fundingSeries", k)}>${v}</button>`)}</div>
-    <div class="grid g2"><div><label>Funded within (days, 0 = any time)</label><input type="number" value=${f.fundedWithinDays} onInput=${(e) => set("fundedWithinDays", Number(e.target.value))} /></div>
-      <div><label>HQ countries (ISO codes, empty = anywhere)</label><input placeholder="US, GB, IN" value=${f.countries.join(", ")} onInput=${(e) => set("countries", list(e.target.value).map((x) => x.toUpperCase()))} /></div></div>
-    <label class="check-label"><input type="checkbox" checked=${f.excludeTracked} onChange=${(e) => set("excludeTracked", e.target.checked)} />Skip companies already in the database</label>
-    <div class="row" style="gap:8px;margin-top:10px"><${Btn} kind="accent" sm onClick=${async () => { await api("/api/settings", { method: "PUT", body: { scanner: { hunter: f } } }); toast("Hunter filters saved"); setEdit(false); onSaved(); }}>Save filters<//><${Btn} sm onClick=${() => { setF(JSON.parse(JSON.stringify(sc.hunter))); setEdit(false); }}>Cancel<//></div>
-  </div>`;
-}
-
-function Scanner({ runId }) {
-  const [d, reload] = useData("/api/scans", [], 5000);
-  const [acct] = useData("/api/hunter/account");
-  const [scan, reloadScan] = useData(runId ? `/api/scans/${runId}` : null, [runId], 3000);
-  const [urls, setUrls] = useState("");
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(10);
-  if (!d) return html`<${Empty}>Loading…<//>`;
-  const on = d.hunter.configured;
-  const cr = acct?.credits || acct?.searches;
-  const enrichCost = d.scanner.useHunterEnrichment ? Math.round(limit * 0.2 * 10) / 10 : 0;
-  return html`
-    <div class="top"><div><h1>ICP Scanner</h1><div class="sub">Find companies in Hunter.io's database, scrape what they publish, and check each one against the ICP with evidence.</div></div>
-      <span class=${"pill " + (on ? "" : "off")}>${I(ICON.shield)}${on ? (cr ? html`Hunter · <b>${cr.remaining}</b> of ${cr.available} credits left` : acct?.error ? `Hunter: ${acct.error}` : "Hunter connected") : "Hunter not connected"}</span></div>
-    <div class="grid scan-inputs">
-      <div class="card dark hunter-card">
-        <div class="card-head"><h2>Search Hunter for ICP companies</h2><span class="badge">Discover · free</span></div>
-        <${HunterFilters} sc=${d.scanner} onSaved=${reload} />
-        <div class="row hunter-go">
-          <input placeholder="Optional: describe the companies, e.g. “B2B SaaS selling to banks in Europe”" value=${query} onInput=${(e) => setQuery(e.target.value)} disabled=${!on} />
-          <select value=${limit} onChange=${(e) => setLimit(Number(e.target.value))} disabled=${!on} aria-label="Companies to scan">${[5, 10, 25].map((n) => html`<option value=${n}>${n} companies</option>`)}</select>
-          <${Btn} kind="accent" disabled=${!on} onClick=${async () => { const r = await api("/api/scans/hunter", { method: "POST", body: { query, limit } }); toast(`Scan #${r.runId} started`); reload(); go(`#/scanner/${r.runId}`); }}>${I(ICON.search)}Search & scan<//>
-        </div>
-        <div class="small muted">${on ? `Searching is free. Firmographics for each company cost 0.2 Hunter credit${enrichCost ? ` (about ${enrichCost} for ${limit})` : " (turned off in Settings)"}. No emails are looked up here.` : "Add HUNTER_API_KEY to the .env file and restart the server to search Hunter's company database. Website scanning works without it."}</div>
-      </div>
-      <div class="card">
-        <div class="card-head"><h2>Scan websites</h2></div>
-        <p class="small muted" style="margin-top:0">Paste company websites to check them against the ICP. Nothing is added to the pipeline until you choose to.</p>
-        <textarea rows="5" placeholder=${"acme.com\nhttps://example.io"} value=${urls} onInput=${(e) => setUrls(e.target.value)}></textarea>
-        <div class="row" style="justify-content:flex-end;margin-top:10px"><${Btn} kind="primary" disabled=${!urls.trim()} onClick=${async () => { const r = await api("/api/scans/manual", { method: "POST", body: { urls } }); setUrls(""); toast(`Scan #${r.runId} started`); reload(); go(`#/scanner/${r.runId}`); }}>Scan websites<//></div>
-      </div>
-    </div>
-    <div class="split" style="margin-top:18px">
-      <div class="card flush"><div class="list">
-        ${d.runs.map((r) => html`<div tabindex="0" class=${"item click " + (String(r.id) === runId ? "sel" : "")} onClick=${() => go(`#/scanner/${r.id}`)}>
-          <div class="row" style="justify-content:space-between"><b>Scan #${r.id} · ${r.input?.source === "hunter" ? "Hunter search" : "websites"}</b><span class=${"badge " + (r.status === "succeeded" ? "ok" : r.status === "running" ? "info" : "warn")}>${r.status === "running" ? "scanning" : r.status}</span></div>
-          <div class="small muted">${fmt(r.started_at)} · ${r.counts.n || 0} companies${r.counts.fit ? ` · ${r.counts.fit} fit` : ""}${r.counts.review ? ` · ${r.counts.review} review` : ""}</div></div>`)}
-        ${!d.runs.length && html`<${Empty}>No scans yet.<//>`}
-      </div></div>
-      <div>${scan ? html`<${ScanDetail} scan=${scan} reload=${reloadScan} />` : html`<div class="card"><${Empty}>Run a Hunter search or paste websites. Each company gets a verdict with the checks and quotes behind it.<//></div>`}</div>
-    </div>`;
-}
-
-function ScanDetail({ scan, reload }) {
-  const [open, setOpen] = useState(null);
-  const rows = scan.rows;
-  const count = (v) => rows.filter((r) => r.verdict === v).length;
-  const pending = rows.filter((r) => r.status === "queued" || r.status === "scanning").length;
-  const s = scan.summary || {};
-  return html`<div class="card">
-    <div class="card-head"><div><h2>Scan #${scan.id}</h2><div class="small muted">${scan.input?.source === "hunter" ? "Hunter.io Discover" : "Pasted websites"} · ${fmt(scan.started_at)}</div></div>
-      <a class="btn sm" href=${`/api/export/scans/${scan.id}`}>${I(ICON.download)}Download CSV</a></div>
-    <div class="scan-stats">
-      <div><b>${rows.length}</b><span>companies</span></div>
-      <div class="fit"><b>${count("icp_fit")}</b><span>ICP fit</span></div>
-      <div class="rev"><b>${count("needs_review")}</b><span>need review</span></div>
-      <div><b>${count("not_fit")}</b><span>not a fit</span></div>
-      ${pending ? html`<div class="pend"><b>${pending}</b><span>scanning…</span></div>` : null}
-    </div>
-    ${s.source === "hunter" && s.found != null ? html`<p class="small muted">Hunter matched ${s.found.toLocaleString()} companies; scanned the top ${s.queued}${s.skippedTracked ? `, skipped ${s.skippedTracked} already in the database` : ""}.${s.paidFiltersIgnored?.length ? html` <b>Not applied on your Hunter plan: ${s.paidFiltersIgnored.join(", ")}</b>. The scanner checks funding stage itself.` : ""}</p>` : null}
-    ${scan.status === "failed" && !rows.length ? html`<p class="small" style="color:var(--bad)">${scan.logs.find((l) => l.level === "error")?.message || s.error || "The scan failed."}</p>` : null}
-    <div class="table-wrap"><table class="scan-table">
-      <thead><tr><th>Company</th><th>Verdict</th><th>Stage</th><th>B2B</th><th>Headcount</th><th>Signals</th><th></th></tr></thead>
-      <tbody>${rows.map((r) => {
-        const ck = (k) => r.checks.find((c) => c.key === k);
-        const isOpen = open === r.id;
-        return html`<tr tabindex="0" class=${"click " + (isOpen ? "sel" : "")} onClick=${() => setOpen(isOpen ? null : r.id)} aria-expanded=${isOpen}>
-          <td><b>${r.name || r.domain}</b><div class="small muted">${r.domain}${r.firmographics?.country ? ` · ${r.firmographics.country}` : ""}</div></td>
-          <td>${r.status === "done" ? html`<${Verdict} v=${r.verdict} /> <span class="small muted">${outOf(r.score)}</span>` : r.status === "error" ? html`<span class="badge bad">error</span>` : html`<span class="badge info">${r.status}</span>`}</td>
-          <td><${CheckCell} c=${ck("funding_stage")} /></td>
-          <td><${CheckCell} c=${ck("b2b_software")} /></td>
-          <td><${CheckCell} c=${ck("headcount")} /></td>
-          <td><${SignalBars} s2=${r.stage2} /></td>
-          <td class="actions">${r.company_id ? html`<a class="btn sm" href=${`#/company/${r.company_id}`} onClick=${(e) => e.stopPropagation()}>Open</a>` : r.status === "done" ? html`<${Btn} sm kind=${r.verdict === "icp_fit" ? "primary" : ""} onClick=${async () => { await api(`/api/scans/rows/${r.id}/promote`, { method: "POST" }); toast(`${r.name} added to the pipeline`); reload(); }}>Add to pipeline<//>` : null}</td>
-        </tr>
-        ${isOpen ? html`<tr class="expand"><td colspan="7"><${ScanRowDetail} r=${r} reload=${reload} /></td></tr>` : null}`;
-      })}</tbody>
-    </table></div>
-    ${!rows.length && scan.status === "running" ? html`<${Empty}>Searching Hunter…<//>` : null}
-  </div>`;
-}
-
-function ScanRowDetail({ r, reload }) {
-  const f = r.firmographics;
-  if (r.status === "error") return html`<div class="small"><b>Scan failed:</b> ${r.error} <${Btn} sm onClick=${async () => { await api(`/api/scans/rows/${r.id}/rescan`, { method: "POST" }); reload(); }}>Scan again<//></div>`;
-  if (r.status !== "done") return html`<div class="small muted">Reading Hunter, the website, job boards and G2…</div>`;
-  return html`<div class="scan-detail">
-    <p class="analysis">${r.summary}</p>
-    <div class="grid g2">
-      <div><h3>ICP checks</h3>${r.checks.map((c) => html`<div class=${"check-line " + c.status}><b aria-label=${c.status}>${MARK[c.status]}</b><div><div><strong>${c.label}</strong>${c.value ? html` · ${c.value}` : ""}</div><div class="small muted">${c.detail}${c.source ? ` Source: ${c.source}.` : ""} ${c.url ? html`<a href=${c.url} target="_blank" rel="noopener">link</a>` : ""}</div></div></div>`)}</div>
-      <div><h3>Hunter firmographics</h3>${f ? html`<div class="kv">
-          <span>Industry</span><span>${f.industry || "—"}${f.sector ? ` (${f.sector})` : ""}</span>
-          <span>Employees</span><span>${f.employeesRange || f.employees || "—"}</span>
-          <span>HQ</span><span>${[f.city, f.country].filter(Boolean).join(", ") || "—"}</span>
-          <span>Founded</span><span>${f.foundedYear || "—"}</span>
-          <span>Type</span><span>${f.companyType || "—"}</span>
-          <span>Raised</span><span>${money(f.raised) || "—"}${f.funding?.[0]?.stage ? ` · latest ${f.funding[0].stage}${f.funding[0].date ? ` (${f.funding[0].date})` : ""}` : ""}</span>
-          ${r.hunter?.emails ? html`<span>Emails in Hunter</span><span>${r.hunter.emails.personal} personal · ${r.hunter.emails.generic} generic</span>` : null}
-          ${f.tech?.length ? html`<span>Tech</span><span class="small">${f.tech.slice(0, 10).join(", ")}</span>` : null}
-        </div>` : html`<div class="small muted">${r.sources.find((x) => x.source === "hunter")?.detail || "No Hunter profile."}</div>`}</div>
-    </div>
-    <h3>Stage 2 signals <span class="small muted">${r.stage2?.total}/${s2Max(r.stage2)}</span></h3>
-    ${r.stage2 ? html`<${S2Head} s2=${r.stage2} />` : null}
-    <div class=${"grid " + (r.stage2?.model === "course-100" ? "g3" : "g4")}>${(r.stage2?.scores || []).map((sc) => { const ev = sigEvidence(sc, sc.evidence ? null : r.evidence); return html`<div>
-      <div class="row" style="justify-content:space-between"><b>${sigName(sc)}</b><span class=${"badge " + ({ strong: "ok", moderate: "info", weak: "", none: "bad" }[sc.level])}>${sc.points}/${sigMax(sc)}</span></div>
-      <div class="bar" style="margin:6px 0"><i style=${`width:${(sc.points / sigMax(sc)) * 100}%`}></i></div>
-      ${sc.basis ? html`<div class="small muted">${sc.basis}</div>` : null}
-      ${ev.slice(0, 2).map((e) => html`<${Evidence} e=${e} />`)}
-      ${ev.length > 2 ? html`<details><summary>${ev.length - 2} more</summary>${ev.slice(2).map((e) => html`<${Evidence} e=${e} />`)}</details>` : null}
-    </div>`; })}</div>
-    <details style="margin-top:10px"><summary>Sources checked (${r.sources.length})</summary>
-      <table><tbody>${r.sources.map((k) => html`<tr><td style="width:120px"><b>${k.source}</b></td><td><span class=${"badge " + ({ ok: "ok", blocked: "bad", error: "bad", robots: "warn" }[k.status] || "")}>${k.status}</span></td><td class="small">${k.url ? html`<a href=${k.url} target="_blank" rel="noopener">${k.detail || k.url}</a>` : k.detail}</td></tr>`)}</tbody></table>
-    </details>
-    <div class="row" style="gap:8px;margin-top:12px"><${Btn} sm onClick=${async () => { await api(`/api/scans/rows/${r.id}/rescan`, { method: "POST" }); toast("Scanning again"); reload(); }}>Scan again<//></div>
-  </div>`;
-}
-
 // ---------------- Prospects ----------------
 function Prospects() {
   const [status, setStatus] = useState("");
@@ -1123,7 +961,7 @@ function Outreach({ draftId }) {
       <div class="card flush"><div class="list">
         ${(drafts || []).map((d) => html`<div tabindex="0" class=${"item click " + (sel?.id === d.id ? "sel" : "")} onClick=${() => go(`#/outreach/${d.id}`)}>
           <div class="row" style="justify-content:space-between"><b>${d.company_name}</b><span class=${"badge " + (d.meta?.early && !d.contact_id ? "warn" : d.kind === "followup" ? "info" : "")}>${d.meta?.early && !d.contact_id ? "early draft" : kindLabel(d)}</span></div>
-          <div class="small">${d.subject}</div><div class="small muted">${d.contact_name || (d.meta?.early ? "no recipient yet" : "")} · ${ago(d.created_at)}${d.lint?.some((i) => i.severity === "error") ? " · has issues" : ""}</div></div>`)}
+          <div class="small">${d.subject}</div><div class="small muted">${d.contact_name || "→ " + (d.deliver_to || "fixed address")} · ${ago(d.created_at)}${d.lint?.some((i) => i.severity === "error") ? " · has issues" : ""}</div></div>`)}
         ${drafts && !drafts.length && html`<${Empty}>${{ pending_approval: "No drafts waiting for approval.", sent: "No emails sent yet.", rejected: "No rejected drafts.", superseded: "No superseded drafts." }[tab] || "Nothing here."}<//>`}
       </div></div>
       <div>${sel ? html`<${DraftEditor} key=${sel.id} d=${sel} onDone=${() => { reload(); go("#/outreach"); }} />` : html`<div class="card"><${Empty}>Select a draft to review, edit and approve it.<//></div>`}</div>
@@ -1177,10 +1015,12 @@ function DraftEditor({ d, onDone }) {
   const words = (body.match(/\b[\w'’-]+\b/g) || []).length;
   const changed = subject !== (d.subject || "") || body !== d.body;
   const early = d.meta?.early && !d.contact_id;
+  const needsQ = d.needs_qualifying;
   return html`<div class="grid">
     <div class="card">
-      <div class="card-head"><h2>${d.company_name} → ${d.contact_name || (early ? "no recipient yet" : "?")}</h2><span class="small muted">${kindLabel(d)} · ${d.generated_by}</span></div>
-      ${early ? html`<div class="lint warn" style="margin-bottom:8px">Early draft, no recipient yet. Read and edit it now. Once the company is qualified and has a contact with an email (found by the app when you click <b>Qualify</b>, or added by you on the <a href=${`#/company/${d.company_id}`}>company page</a>), the greeting gets their name, your edits are kept, and it can be sent.</div>`
+      <div class="card-head"><h2>${d.company_name} → ${d.contact_name || d.deliver_to}</h2><span class="small muted">${kindLabel(d)} · ${d.generated_by}</span></div>
+      ${needsQ ? html`<div class="lint warn" style="margin-bottom:8px">Early draft: this company is waiting for your review. Read and edit it now; once you click <b>Qualify</b> it can be sent to <span class="mono">${d.deliver_to}</span>, and your edits are kept.</div>`
+        : early ? html`<div class="small muted" style="margin-bottom:6px">No contact email found for this company; it goes to the fixed address below.</div>`
         : html`<div class="small muted" style="margin-bottom:6px">Prospect: <span class="mono">${d.contact_email || "no email"}</span> <${Verif} v=${d.verification_status} /> · ${d.contact_title || ""}</div>`}
       ${d.deliver_to && html`<div class="small" style="margin-bottom:6px;color:var(--warn)">Actually delivered to <span class="mono">${d.deliver_to}</span> (fixed), not the prospect.</div>`}
       <label>Subject</label><input value=${subject} disabled=${!editable} onInput=${(e) => setSubject(e.target.value)} />
@@ -1189,7 +1029,7 @@ function DraftEditor({ d, onDone }) {
       ${editable && html`<div class="row" style="margin-top:10px;justify-content:space-between">
         <div class="row"><${Btn} kind="danger" onClick=${async () => { const reason = prompt("Why reject? (optional)") ?? ""; await api(`/api/drafts/${d.id}/reject`, { method: "POST", body: { reason } }); toast("Draft rejected"); onDone(); }}>Reject<//>
         ${changed && html`<${Btn} onClick=${async () => { await api(`/api/drafts/${d.id}/save`, { method: "POST", body: { subject, body } }); toast("Saved (not sent)"); }}>Save edits<//>`}</div>
-        ${early ? html`<button class="btn" disabled title="Qualify the company and get a contact first">Needs a recipient to send</button>` : html`<button class="btn primary" onClick=${() => setConfirm(true)}>Approve & send…</button>`}</div>`}
+        ${needsQ ? html`<button class="btn" disabled title="Qualify the company first">Qualify to send</button>` : html`<button class="btn primary" onClick=${() => setConfirm(true)}>Approve & send…</button>`}</div>`}
     </div>
     <div class="grid g2">
       <div class="card"><h2>Why this angle</h2><p class="small">${d.rationale}</p>${d.icp_summary && html`<p class="small muted">${d.icp_summary}</p>`}<a class="small" href=${`#/company/${d.company_id}`}>Open company →</a></div>
@@ -1197,7 +1037,7 @@ function DraftEditor({ d, onDone }) {
     </div>
     ${d.kind === "initial" && html`<${FollowupPreview} key=${d.id} d=${d} />`}
     ${confirm && html`<${Modal} title="Send this email?" onClose=${() => setConfirm(false)}>
-      <p>Delivered to <b class="mono">${d.deliver_to}</b>, not to the prospect. Written for <b>${d.contact_name}</b> (<span class="mono">${d.contact_email}</span>) at ${d.company_name}.</p>
+      <p>Delivered to <b class="mono">${d.deliver_to}</b>, not to the prospect. Written for ${d.contact_name ? html`<b>${d.contact_name}</b>${d.contact_email ? html` (<span class="mono">${d.contact_email}</span>)` : ""}` : "the team"} at ${d.company_name}.</p>
       <p class="small muted">Subject: ${subject}</p>
       ${lint.some((i) => i.severity === "error") && html`<div class="lint error">There are open issues. You can still send.</div>`}
       ${changed && html`<p class="small">Your edits will be saved as feedback for the learning agent.</p>`}
@@ -1591,10 +1431,6 @@ function Settings() {
       <div class="card"><h2>Scheduling (IST)</h2><div class="grid g2">${txt("scheduling.dayStart", "Day starts")}${txt("scheduling.dayEnd", "Day ends")}${num("scheduling.minGapMinutes", "Min. gap between intro calls (min)")}${num("scheduling.slotsToOffer", "Slots to offer")}${num("scheduling.minLeadHours", "Min. notice (hours)")}${num("scheduling.holdDays", "Hold offered slots (days)")}</div>${bool("scheduling.requireApproval", "Scheduling emails need my approval")}
         <div style="margin-top:8px"><label>Holidays (no calls), YYYY-MM-DD, comma-separated</label><input value=${(s.scheduling.holidays || []).join(", ")} onChange=${(e) => set("scheduling.holidays", e.target.value.split(/[,\s]+/).map((x) => x.trim()).filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)))} /></div>
         <p class="small muted" style="margin-top:8px">Calls are fixed at 30 minutes on weekdays.</p></div>
-      <div class="card"><h2>ICP Scanner</h2><div class="grid g2">${num("scanner.headcountMin", "Min. headcount")}${num("scanner.headcountMax", "Max. headcount")}${num("scanner.maxCompaniesPerSearch", "Companies per Hunter search")}</div>
-        <label>Excluded company types (comma separated)</label><input value=${s.scanner.excludeCompanyTypes.join(", ")} onInput=${(e) => set("scanner.excludeCompanyTypes", e.target.value.split(",").map((x) => x.trim()).filter(Boolean))} />
-        <div style="margin-top:8px">${bool("scanner.useHunterEnrichment", "Read Hunter firmographics for each company (0.2 credit each)")}</div>
-        <p class="small muted" style="margin-top:8px">Hunter search filters are edited on the ICP Scanner page.</p></div>
       <${SupabaseSync} />
       <${HighLevelCard} />
       <div class="card"><h2>Research</h2><div class="grid g2">${num("research.freshnessDays", "Reuse research for (days)")}${num("research.maxPagesPerSite", "Max pages per website")}</div>${bool("research.useWebSearch", "Use Groq browser search for G2 / Indeed / Wellfound")}
@@ -1668,7 +1504,6 @@ function App() {
   if (!r0) view = html`<${Live} />`;
   else if (r0 === "today") view = html`<${Today} overview=${overview} reload=${reloadOverview} />`;
   else if (r0 === "discovery") view = html`<${Discovery} runId=${r1} />`;
-  else if (r0 === "scanner") view = html`<${Scanner} runId=${r1} />`;
   else if (r0 === "prospects") view = html`<${Prospects} key=${location.hash} />`;
   else if (r0 === "company") view = html`<${Company} id=${r1} key=${r1} />`;
   else if (r0 === "outreach") view = html`<${Outreach} draftId=${r1} />`;

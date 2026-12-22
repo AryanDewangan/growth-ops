@@ -1,6 +1,6 @@
 // Approval and delivery of drafts. The only path by which email leaves the system.
 // First-touch emails can only be sent by the Growth Lead; nothing automated may send them.
-import { existingCustomer, customerReason, deliveryTarget, suppressed } from "./guardrails.ts";
+import { existingCustomer, customerReason, deliveryTarget, suppressed, ALL_MAIL_TO, sendableWithoutContact } from "./guardrails.ts";
 import { get, insert, run, update, once, parseJSON } from "./db.ts";
 import { getSettings, env } from "./config.ts";
 import { sendEmail, newMessageId } from "./integrations/mail.ts";
@@ -26,17 +26,23 @@ export async function approveAndSend(draftId: number, final: { subject?: string;
   if (actor === "system" && ((draft.kind === "followup" && s.followups.requireApproval) || ((draft.kind === "scheduling" || draft.kind === "reply") && s.scheduling.requireApproval))) {
     throw new Error(`${draft.kind} emails need approval under current settings`);
   }
-  const contact = get<any>("SELECT * FROM contacts WHERE id=?", [draft.contact_id]);
-  if (!draft.contact_id) throw new Error("This is an early draft with no recipient yet. Qualify the company and get a contact with an email (the app finds one, or add it on the company page); the draft is then addressed to them and can be sent.");
-  if (!contact?.email) throw new Error("contact has no email address");
-  const blocked = suppressed(contact.email);
+  let contact = draft.contact_id ? get<any>("SELECT * FROM contacts WHERE id=?", [draft.contact_id]) : null;
+  // No contact email: a qualified company's email goes to the fixed address, like every prospect email.
+  const fixed = !contact?.email;
+  if (fixed) {
+    const co = get<any>("SELECT status FROM companies WHERE id=?", [draft.company_id]);
+    if (!sendableWithoutContact(co?.status)) throw new Error(`Qualify this company first (it is ${co?.status?.replace(/_/g, " ")}). Once qualified, the email is sent to ${ALL_MAIL_TO}.`);
+    const named = contact || get<any>("SELECT * FROM contacts WHERE company_id=? ORDER BY is_primary DESC, id DESC LIMIT 1", [draft.company_id]);
+    contact = { id: named?.id ?? null, full_name: named?.full_name ?? null, email: ALL_MAIL_TO };
+  }
+  const blocked = fixed ? null : suppressed(contact.email);
   if (blocked) {
     const why = `${contact.email} ${blocked} and is on the suppression list: no more emails to this address.`;
     update("drafts", draftId, { status: "rejected", error: why });
     throw new Error(why);
   }
   const companyDomain = get<{ domain: string }>("SELECT domain FROM companies WHERE id=?", [draft.company_id])?.domain;
-  const customer = existingCustomer(companyDomain) || existingCustomer(contact.email);
+  const customer = existingCustomer(companyDomain) || (fixed ? null : existingCustomer(contact.email));
   if (customer) {
     update("drafts", draftId, { status: "rejected", error: customerReason(customer) });
     throw new Error(customerReason(customer));
@@ -56,7 +62,7 @@ export async function approveAndSend(draftId: number, final: { subject?: string;
   // Thread
   let threadId = draft.thread_id as number | null;
   if (!threadId) {
-    threadId = insert("threads", { company_id: draft.company_id, contact_id: draft.contact_id, subject, state: "draft" });
+    threadId = insert("threads", { company_id: draft.company_id, contact_id: contact.id ?? draft.contact_id, subject, state: "draft" });
     update("drafts", draftId, { thread_id: threadId });
   }
   const lastIn = get<any>("SELECT message_id FROM messages WHERE thread_id=? ORDER BY id DESC LIMIT 1", [threadId]);

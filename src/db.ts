@@ -386,7 +386,9 @@ addColumn("meetings", "offer_round", "INTEGER NOT NULL DEFAULT 0");
 // slips past the UNIQUE constraint). Keep the copy with the most support.
 const CLEANUP = `DELETE FROM preferences WHERE company_id IS NULL AND id NOT IN (
   SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY key, scope ORDER BY support_count DESC, id) rn FROM preferences WHERE company_id IS NULL) AS ranked WHERE rn = 1);
-CREATE UNIQUE INDEX IF NOT EXISTS preferences_global_key ON preferences(key, scope) WHERE company_id IS NULL;`;
+CREATE UNIQUE INDEX IF NOT EXISTS preferences_global_key ON preferences(key, scope) WHERE company_id IS NULL;
+UPDATE contacts SET is_primary=1 WHERE id IN (SELECT (SELECT b.id FROM contacts b WHERE b.company_id=c.id ORDER BY CASE WHEN b.email IS NULL THEN 1 ELSE 0 END, COALESCE(b.role_rank, 99), b.id DESC LIMIT 1)
+  FROM companies c WHERE EXISTS (SELECT 1 FROM contacts x WHERE x.company_id=c.id) AND NOT EXISTS (SELECT 1 FROM contacts p WHERE p.company_id=c.id AND p.is_primary=1));`;
 if (isPg) {
   // One process at a time creates or upgrades the schema (Vercel, the worker and the laptop may start together).
   const migrations = ADDED.map(([t, c, ddl]) => `ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS ${c} ${ddlToPg(ddl)};`).join("\n");

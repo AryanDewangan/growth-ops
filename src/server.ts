@@ -1,6 +1,6 @@
 import { liveView } from "./live.ts";
 import { enforceWorkWindow, isWorking, workWindow } from "./workWindow.ts";
-import { ALL_MAIL_TO, isProspectAddress } from "./guardrails.ts";
+import { ALL_MAIL_TO, isProspectAddress, sendableWithoutContact } from "./guardrails.ts";
 import { startGithubWorker } from "./integrations/github.ts";
 // HTTP API + dashboard. Binds to localhost only.
 import http from "node:http";
@@ -27,7 +27,6 @@ import { proposeSlots, bookMeeting, busyFor, schedCfg } from "./agents/schedulin
 import { approveAndSend, rejectDraft } from "./send.ts";
 import { validateSlot, formatIst } from "./scheduling-rules.ts";
 import { newMessageId } from "./integrations/mail.ts";
-import { startScan, startHunterSearch, promoteScan, discoverFilters } from "./agents/icpScan.ts";
 import { highlevelCheck, HIGHLEVEL_SCOPES } from "./integrations/highlevel.ts";
 import { checkInbox, sendEmail } from "./integrations/mail.ts";
 import { zohoToken, zohoFetch, exchangeGrantCode, calendarApi, ZOHO_SCOPES } from "./integrations/zoho.ts";
@@ -65,7 +64,7 @@ route("GET", "/api/overview", () => {
   const unavailable = all<any>("SELECT c.id, c.name, c.domain FROM companies c WHERE status='contact_unavailable' ORDER BY updated_at DESC");
   const today = all<any>(
     `SELECT c.id, c.name, c.domain, c.funding_stage, c.icp_score, c.icp_summary, c.status, c.updated_at, ct.full_name, ct.title, ct.role_label, ct.email, ct.verification_status
-     FROM companies c LEFT JOIN contacts ct ON ct.company_id=c.id AND ct.is_primary=1
+     FROM companies c LEFT JOIN contacts ct ON ct.id=(SELECT b.id FROM contacts b WHERE b.company_id=c.id ORDER BY b.is_primary DESC, CASE WHEN b.email IS NULL THEN 1 ELSE 0 END, COALESCE(b.role_rank, 99), b.id DESC LIMIT 1)
      WHERE c.icp_decision='icp_fit' AND c.updated_at >= datetime('now','-1 day') ORDER BY c.icp_score DESC`,
   );
   const runs = all<any>("SELECT * FROM runs ORDER BY id DESC LIMIT 5").map((r) => ({ ...r, summary: parseJSON(r.summary, null) }));
@@ -93,7 +92,7 @@ route("GET", "/api/companies", (req) => {
     `SELECT c.id, c.name, c.domain, c.status, c.funding_stage, c.icp_score, c.icp_decision, c.origin, c.updated_at, c.created_at,
       ct.full_name contact_name, ct.title contact_title, ct.email contact_email, ct.verification_status,
       (SELECT COUNT(*) FROM evidence e WHERE e.company_id=c.id) evidence_count
-     FROM companies c LEFT JOIN contacts ct ON ct.company_id=c.id AND ct.is_primary=1
+     FROM companies c LEFT JOIN contacts ct ON ct.id=(SELECT b.id FROM contacts b WHERE b.company_id=c.id ORDER BY b.is_primary DESC, CASE WHEN b.email IS NULL THEN 1 ELSE 0 END, COALESCE(b.role_rank, 99), b.id DESC LIMIT 1)
      ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY c.updated_at DESC`,
     params,
   );
@@ -230,52 +229,6 @@ route("POST", "/api/candidates/:id/promote", (req) => {
   return { companyId: cid };
 });
 
-// ---------- ICP scanner ----------
-const scanRow = (r: any) => ({ ...r, hunter: parseJSON(r.hunter, null), firmographics: parseJSON(r.firmographics, null), checks: parseJSON(r.checks, []), stage2: parseJSON(r.stage2, null), evidence: parseJSON(r.evidence, []), sources: parseJSON(r.sources, []) });
-route("GET", "/api/scans", () => {
-  const counts = all<any>("SELECT run_id, COUNT(*) n, SUM(verdict='icp_fit') fit, SUM(verdict='needs_review') review, SUM(verdict='not_fit') nofit, SUM(status IN ('queued','scanning')) pending FROM icp_scans GROUP BY run_id");
-  const by = new Map(counts.map((c) => [c.run_id, c]));
-  return {
-    hunter: { configured: hunterEnabled(), creditsUsedThisSession: creditsUsed },
-    filters: discoverFilters(getSettings().scanner),
-    scanner: getSettings().scanner,
-    runs: all<any>("SELECT * FROM runs WHERE type='icp_scan' ORDER BY id DESC LIMIT 50").map((r) => ({ ...r, input: parseJSON(r.input, null), summary: parseJSON(r.summary, null), counts: by.get(r.id) || { n: 0 } })),
-  };
-});
-route("GET", "/api/scans/:id", (req) => {
-  const r = get<any>("SELECT * FROM runs WHERE id=? AND type='icp_scan'", [id(req)]);
-  if (!r) throw new HttpError(404, "not found");
-  const rows = all<any>("SELECT * FROM icp_scans WHERE run_id=? ORDER BY CASE verdict WHEN 'icp_fit' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'not_fit' THEN 2 ELSE 3 END, score DESC, id", [id(req)]).map(scanRow);
-  const logs = all("SELECT agent, level, message, at FROM agent_log WHERE run_id=? AND level!='debug' ORDER BY id DESC LIMIT 40", [id(req)]);
-  return { ...r, input: parseJSON(r.input, null), summary: parseJSON(r.summary, null), rows, logs };
-});
-route("POST", "/api/scans/hunter", (req) => {
-  try {
-    return { runId: startHunterSearch({ query: req.body?.query, limit: Number(req.body?.limit) || undefined }) };
-  } catch (e: any) {
-    throw new HttpError(400, e.message);
-  }
-});
-route("POST", "/api/scans/manual", (req) => {
-  const urls: string[] = String(req.body?.urls || "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
-  if (!urls.length) throw new HttpError(400, "Paste at least one website");
-  if (urls.length > 50) throw new HttpError(400, "At most 50 websites per scan");
-  return { runId: startScan(urls) };
-});
-route("POST", "/api/scans/rows/:id/promote", (req) => {
-  try {
-    return { companyId: promoteScan(id(req)) };
-  } catch (e: any) {
-    throw new HttpError(400, e.message);
-  }
-});
-route("POST", "/api/scans/rows/:id/rescan", (req) => {
-  const r = get<any>("SELECT run_id FROM icp_scans WHERE id=?", [id(req)]);
-  if (!r) throw new HttpError(404, "not found");
-  update("icp_scans", id(req), { status: "queued", error: null });
-  run("UPDATE runs SET status='running', finished_at=NULL WHERE id=?", [r.run_id]);
-  return { taskId: enqueue({ agent: "icp_scan_agent", runId: r.run_id, input: { scanId: id(req) }, key: `icpscan:${id(req)}:${Date.now()}`, maxAttempts: 2 }) };
-});
 route("GET", "/api/sync/status", () => syncStatus());
 route("GET", "/api/sync/schema.sql", () => ({ __raw: { type: "text/plain; charset=utf-8", filename: "supabase-schema.sql", body: schemaSql() } }));
 route("POST", "/api/sync/resync", async () => fullResync());
@@ -347,26 +300,15 @@ route("GET", "/api/hunter/account", async () => {
     return { configured: true, ...usage, error: e.message };
   }
 });
-route("GET", "/api/export/scans/:id", (req) => {
-  const rows = all<any>("SELECT * FROM icp_scans WHERE run_id=? ORDER BY id", [id(req)]).map(scanRow);
-  const esc = (v: any) => { const t = v == null ? "" : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
-  const head = ["domain", "name", "verdict", "score", "funding_stage", "b2b_software", "headcount", "company_type", "industry", "country", "enterprise_pressure", "compliance_intent", "growth_momentum", "certification_gap", "security_buyers", "cloud_native", "origin", "summary"];
-  const lines = rows.map((r) => {
-    const ck = (k: string) => { const c = r.checks.find((x: any) => x.key === k); return c ? `${c.status}${c.value ? ` (${c.value})` : ""}` : ""; };
-    const sg = (k: string) => { const s = r.stage2?.scores?.find((x: any) => x.signal === k); return s ? (s.weight != null ? `${s.points}/${s.weight}` : s.level) : ""; };
-    return [r.domain, r.name, r.verdict, r.score, ck("funding_stage"), ck("b2b_software"), ck("headcount"), ck("company_type"), r.firmographics?.industry, r.firmographics?.country, sg("enterprise_pressure"), sg("compliance_intent"), sg("growth_momentum"), sg("certification_gap"), sg("security_buyers"), sg("cloud_native"), r.origin, r.summary].map(esc).join(",");
-  });
-  return { __raw: { type: "text/csv; charset=utf-8", filename: `icp-scan-${id(req)}.csv`, body: [head.join(","), ...lines].join("\n") } };
-});
 
 // ---------- drafts ----------
 route("GET", "/api/drafts", (req) => {
   const status = req.query.get("status") || "pending_approval";
   return all<any>(
-    `SELECT d.*, c.name company_name, c.domain, c.icp_summary, ct.full_name contact_name, ct.title contact_title, ct.email contact_email, ct.verification_status
+    `SELECT d.*, c.name company_name, c.domain, c.icp_summary, c.status company_status, ct.full_name contact_name, ct.title contact_title, ct.email contact_email, ct.verification_status
      FROM drafts d JOIN companies c ON c.id=d.company_id LEFT JOIN contacts ct ON ct.id=d.contact_id WHERE d.status=? ORDER BY d.id DESC LIMIT 200`,
     [status],
-  ).map((d) => ({ ...d, lint: parseJSON(d.lint, []), preferences_applied: parseJSON(d.preferences_applied, []), meta: parseJSON(d.meta, null), deliver_to: ALL_MAIL_TO }));
+  ).map((d) => ({ ...d, lint: parseJSON(d.lint, []), preferences_applied: parseJSON(d.preferences_applied, []), meta: parseJSON(d.meta, null), deliver_to: ALL_MAIL_TO, needs_qualifying: !d.contact_email && !sendableWithoutContact(d.company_status) }));
 });
 route("POST", "/api/drafts/:id/followup-preview", async (req) => {
   const { previewFollowups } = await import("./agents/outreach.ts");
@@ -647,7 +589,7 @@ function csvCell(v: any) {
 route("GET", "/api/export/companies.csv", () => {
   const rows = all<any>(`SELECT c.name, c.domain, c.funding_stage, c.funding_amount, c.status, c.icp_decision, c.icp_score, c.icp_summary,
       p.full_name contact_name, p.title contact_title, p.email contact_email, p.verification_status email_status, c.created_at, c.updated_at
-    FROM companies c LEFT JOIN contacts p ON p.company_id=c.id AND p.is_primary=1 ORDER BY c.updated_at DESC`);
+    FROM companies c LEFT JOIN contacts p ON p.id=(SELECT b.id FROM contacts b WHERE b.company_id=c.id ORDER BY b.is_primary DESC, CASE WHEN b.email IS NULL THEN 1 ELSE 0 END, COALESCE(b.role_rank, 99), b.id DESC LIMIT 1) ORDER BY c.updated_at DESC`);
   const cols = ["name", "domain", "funding_stage", "funding_amount", "status", "icp_decision", "icp_score", "icp_summary", "contact_name", "contact_title", "contact_email", "email_status", "created_at", "updated_at"];
   const body = [cols.join(","), ...rows.map((r) => cols.map((k) => csvCell(k === "status" ? STATUSES[r.status as Status] || r.status : r[k])).join(","))].join("\n");
   return { __raw: { type: "text/csv; charset=utf-8", filename: `sprinto-prospects-${new Date().toISOString().slice(0, 10)}.csv`, body } };

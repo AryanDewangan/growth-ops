@@ -25,8 +25,8 @@ const EDGES: Record<Status, Status[]> = {
   discovered: ["researching", "not_a_fit"],
   researching: ["icp_qualified", "not_a_fit", "researching"],
   // A rescore may still drop a company that hasn't been emailed yet.
-  icp_qualified: ["contact_identified", "contact_unavailable", "researching", "not_a_fit"],
-  contact_unavailable: ["contact_identified", "researching", "not_a_fit"],
+  icp_qualified: ["contact_identified", "contact_unavailable", "researching", "not_a_fit", "email_sent"],
+  contact_unavailable: ["contact_identified", "researching", "not_a_fit", "email_sent"],
   contact_identified: ["outreach_pending_approval", "contact_unavailable", "researching", "not_a_fit"],
   outreach_pending_approval: ["email_sent", "contact_identified", "contact_unavailable"],
   email_sent: ["replied", "follow_up_due", "no_response", "interested", "rejected"],

@@ -38,7 +38,11 @@ export function classifyTitle(title: string | null | undefined): { rank: number;
   return null;
 }
 
-type Person = { name: string; first: string | null; last: string | null; title: string; source: string; source_url: string; email?: string | null; confidence?: number | null; linkedin?: string | null; verification?: string | null };
+type Person = { name: string; first: string | null; last: string | null; title: string; source: string; source_url: string; email?: string | null; confidence?: number | null; linkedin?: string | null; verification?: string | null; department?: string | null };
+
+/** When nobody on the role list has a usable email: a senior leader Hunter knows, best departments first. */
+const LEADER = /\b(chief|head|vp|vice president|director|lead|general manager|president|partner)\b/i;
+const DEPT_ORDER = ["executive", "it", "legal", "management", "operations", "finance"];
 
 function splitName(full: string): { first: string | null; last: string | null } {
   const parts = full.replace(/\s+/g, " ").trim().split(" ");
@@ -150,8 +154,8 @@ async function findContact(ctx: TaskCtx) {
       if (!p.position) continue;
       const name = [p.first_name, p.last_name].filter(Boolean).join(" ");
       const existing = people.find((x) => x.name.toLowerCase() === name.toLowerCase());
-      if (existing) Object.assign(existing, { email: p.email, confidence: p.confidence, linkedin: p.linkedin, verification: p.verification_status });
-      else people.push({ name, first: p.first_name, last: p.last_name, title: p.position, source: "hunter", source_url: p.sources[0]?.uri || `https://hunter.io/search/${company.domain}`, email: p.email, confidence: p.confidence, linkedin: p.linkedin, verification: p.verification_status });
+      if (existing) Object.assign(existing, { email: p.email, confidence: p.confidence, linkedin: p.linkedin, verification: p.verification_status, department: p.department });
+      else people.push({ name, first: p.first_name, last: p.last_name, title: p.position, source: "hunter", source_url: p.sources[0]?.uri || `https://hunter.io/search/${company.domain}`, email: p.email, confidence: p.confidence, linkedin: p.linkedin, verification: p.verification_status, department: p.department });
       hunterPeople++;
     }
   };
@@ -173,59 +177,84 @@ async function findContact(ctx: TaskCtx) {
 
   // Apply the hierarchy
   const ranked = people
-    .map((p) => ({ p, role: classifyTitle(p.title) }))
+    .map((p) => ({ p, role: classifyTitle(p.title) as { rank: number; label: string } | null }))
     .filter((x) => x.role)
     .sort((a, b) => a.role!.rank - b.role!.rank || (b.p.email ? 1 : 0) - (a.p.email ? 1 : 0) || (b.p.confidence || 0) - (a.p.confidence || 0));
   const rejectedTitles = people.filter((p) => !classifyTitle(p.title) && /compliance|security|chief|CTO|CEO/i.test(p.title)).map((p) => `${p.name} (${p.title}) — title mentions a keyword but is not a POC role`);
+  // Last resort: senior leaders Hunter already has a company email for (no extra lookup needed).
+  const leaders = people
+    .filter((p) => p.source === "hunter" && p.email && !classifyTitle(p.title) && LEADER.test(p.title) && !DISQUALIFY.test(p.title))
+    .sort((a, b) => (DEPT_ORDER.indexOf(a.department || "") + 1 || 99) - (DEPT_ORDER.indexOf(b.department || "") + 1 || 99) || (b.confidence || 0) - (a.confidence || 0))
+    .map((p) => ({ p, role: { rank: HIERARCHY.length + 1, label: "Senior leader" } }));
 
-  run("UPDATE contacts SET is_primary=0 WHERE company_id=?", [id]);
-  if (!ranked.length) {
+  // The current point of contact stays marked until a new one is chosen below (never left empty mid-run).
+  if (!ranked.length && !leaders.length) {
     insert("agent_log", { agent: "contact_agent", company_id: id, message: "No one matching the POC hierarchy was found", data: { notes, rejectedTitles } });
-    setStatus(id, "contact_unavailable", "contact_agent", `No Chief Compliance Officer, Head of Compliance, Security Officer, Head of Security, CTO, CEO or founder could be identified. ${notes.join(". ")}. Manual research needed.`);
+    setStatus(id, "contact_unavailable", "contact_agent", `No Chief Compliance Officer, Head of Compliance, Security Officer, Head of Security, CTO, CEO, founder or other senior leader could be identified. ${notes.join(". ")}. Manual research needed.`);
     ctx.enqueue({ agent: "outreach_agent", companyId: id, input: { early: true }, key: `outreach:early:${id}:nocontact:${Date.now()}` });
     return { found: false, notes };
   }
 
-  const chosen = ranked[0];
+  // Email: Hunter's result for that person, else Email Finder; then verify. Never guess. If the best person has no
+  // usable email, try the next one down the hierarchy, then senior leaders. Lookups are capped to save credits.
+  let finderLeft = 2;
+  let verifyLeft = 3;
+  const resolve = async (p: Person) => {
+    let email = p.email || null;
+    let confidence = p.confidence ?? null;
+    let emailSource: string | null = email ? "hunter_domain_search" : null;
+    let verification: string = p.verification || "not_checked";
+    if (hunterEnabled()) {
+      try {
+        if (!email && p.first && p.last && finderLeft > 0) {
+          finderLeft--;
+          const f = await emailFinder(company.domain, p.first, p.last);
+          if (f.email) {
+            email = f.email;
+            confidence = f.score;
+            emailSource = "hunter_email_finder";
+            verification = f.verification_status || "not_checked";
+          }
+        }
+        if (email && onDomain(email, company.domain) && verifyLeft > 0 && verification !== "valid") {
+          verifyLeft--;
+          const v = await verifyEmail(email);
+          verification = v.status || verification;
+        }
+      } catch (e: any) {
+        if (e.retryable) throw e;
+        notes.push(`Hunter email lookup for ${p.name} failed: ${e.message}`);
+      }
+    }
+    if (email && !onDomain(email, company.domain)) {
+      notes.push(`Hunter returned ${email} for ${p.name}, which is not on ${company.domain}, so it was not used.`);
+      email = null;
+    }
+    const acceptable = Boolean(email && verification !== "invalid" && (confidence == null || confidence >= cfg.minEmailConfidence) && (verification !== "accept_all" || cfg.allowAcceptAll));
+    if (email && !acceptable) notes.push(`Hunter returned ${email} for ${p.name} but it was rejected (confidence ${confidence ?? "n/a"}, verification ${verification}).`);
+    if (!email) notes.push(`No email found for ${p.name} (${p.title}).`);
+    return { email, confidence, emailSource, verification, acceptable };
+  };
+  const tried: { x: (typeof ranked)[number]; r: Awaited<ReturnType<typeof resolve>> }[] = [];
+  for (const x of [...ranked.slice(0, 4), ...leaders.slice(0, 3)]) {
+    const r = await resolve(x.p);
+    tried.push({ x, r });
+    if (r.acceptable) break;
+  }
+  // The person we go with: the first with a usable email, else the top of the hierarchy (flagged for you).
+  const pick = tried.find((t) => t.r.acceptable) || tried[0];
+  const chosen = pick.x;
+  let { email, confidence, emailSource, verification, acceptable } = pick.r;
+  const skipped = tried.filter((t) => t !== pick && tried.indexOf(t) < tried.indexOf(pick)).map((t) => `${t.x.p.name} (${t.x.p.title})`);
   const better = HIERARCHY.filter((h) => h.rank < chosen.role!.rank).map((h) => h.label);
   const rationale =
-    `${chosen.p.name} is the ${chosen.p.title} (matched "${chosen.role!.label}", priority ${chosen.role!.rank} of ${HIERARCHY.length}). ` +
-    (better.length ? `No ${better.join(", ")} was found${hunterEnabled() ? " on the website or in Hunter.io" : " on the website"}, so the search moved down the hierarchy. ` : "This is the top role in the hierarchy. ") +
+    (chosen.role!.label === "Senior leader"
+      ? `${chosen.p.name} is the ${chosen.p.title}: nobody on the role list (compliance, security, CTO, CEO, founder) had a usable email, so the most senior leader Hunter.io has a company email for was chosen. `
+      : `${chosen.p.name} is the ${chosen.p.title} (matched "${chosen.role!.label}", priority ${chosen.role!.rank} of ${HIERARCHY.length}). ` +
+        (better.length ? `No ${better.join(", ")} was found${hunterEnabled() ? " on the website or in Hunter.io" : " on the website"}, so the search moved down the hierarchy. ` : "This is the top role in the hierarchy. ")) +
+    (skipped.length ? `Skipped for lack of a usable email: ${skipped.join(", ")}. ` : "") +
     `Source: ${chosen.p.source === "hunter" ? "Hunter.io" : "company website"}.`;
-  const alternatives = ranked.slice(1, 6).map((x) => ({ name: x.p.name, title: x.p.title, role: x.role!.label, rank: x.role!.rank, email: x.p.email || null, why_not: x.role!.rank > chosen.role!.rank ? `Lower in the hierarchy than ${chosen.role!.label}` : "Same level; chosen person had a better-supported email" }));
-
-  // Email: use Hunter's result for that person, else Email Finder; then verify. Never guess.
-  let email = chosen.p.email || null;
-  let confidence = chosen.p.confidence ?? null;
-  let emailSource: string | null = email ? "hunter_domain_search" : null;
-  let verification: string = chosen.p.verification || "not_checked";
-  if (hunterEnabled()) {
-    try {
-      if (!email && chosen.p.first && chosen.p.last) {
-        const f = await emailFinder(company.domain, chosen.p.first, chosen.p.last);
-        if (f.email) {
-          email = f.email;
-          confidence = f.score;
-          emailSource = "hunter_email_finder";
-          verification = f.verification_status || "not_checked";
-        }
-      }
-      if (email) {
-        const v = await verifyEmail(email);
-        verification = v.status || verification;
-      }
-    } catch (e: any) {
-      if (e.retryable) throw e;
-      notes.push(`Hunter email lookup failed: ${e.message}`);
-    }
-  }
-  if (email && !onDomain(email, company.domain)) {
-    notes.push(`Hunter returned ${email}, which is not on ${company.domain}, so it was not used.`);
-    email = null;
-  }
-  const acceptable = email && verification !== "invalid" && (confidence == null || confidence >= cfg.minEmailConfidence) && (verification !== "accept_all" || cfg.allowAcceptAll);
-  if (email && !acceptable) notes.push(`Hunter returned ${email} but it was rejected (confidence ${confidence ?? "n/a"}, verification ${verification}).`);
-
+  const alternatives = [...ranked, ...leaders].filter((x) => x !== chosen).slice(0, 5).map((x) => ({ name: x.p.name, title: x.p.title, role: x.role!.label, rank: x.role!.rank, email: x.p.email || null, why_not: x.role!.rank > chosen.role!.rank ? `Lower in the hierarchy than ${chosen.role!.label}` : x.role!.rank < chosen.role!.rank ? "Higher role, but no usable email" : "Same level; chosen person had a better-supported email" }));
   const existing = get<{ id: number }>("SELECT id FROM contacts WHERE company_id=? AND (lower(full_name)=lower(?) OR (email IS NOT NULL AND email=?))", [id, chosen.p.name, email]);
   const row = {
     company_id: id, full_name: chosen.p.name, first_name: chosen.p.first, last_name: chosen.p.last, title: chosen.p.title,
@@ -239,6 +268,7 @@ async function findContact(ctx: TaskCtx) {
     contactId = existing.id;
     update("contacts", contactId, { ...row, updated_at: new Date().toISOString() });
   } else contactId = insert("contacts", row);
+  run("UPDATE contacts SET is_primary=CASE WHEN id=? THEN 1 ELSE 0 END WHERE company_id=?", [contactId, id]);
 
   if (acceptable) {
     setStatus(id, "contact_identified", "contact_agent", `${chosen.p.name}, ${chosen.p.title} — ${email} (${verification}, confidence ${confidence ?? "n/a"}) via Hunter.io`);

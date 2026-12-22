@@ -6,7 +6,6 @@ import "./agents/qualification.ts";
 import "./agents/contact.ts";
 import "./agents/outreach.ts";
 import "./agents/replies.ts";
-import "./agents/icpScan.ts";
 import { seedPreferences } from "./agents/learning.ts";
 
 seedPreferences();
@@ -14,8 +13,6 @@ seedPreferences();
 export const AGENTS = [
   { key: "discovery_agent", n: 1, name: "Discovery Agent", job: "On demand (Scan for companies): TechCrunch, Dealroom, Google News → Stage 1 → up to 3 new companies (Settings)" },
   { key: "manual_intake", n: 1, name: "Discovery Agent (website list)", job: "Stage 1 on websites the Growth Lead pastes in" },
-  { key: "icp_discover_agent", n: 1, name: "ICP Scanner (Hunter search)", job: "Hunter.io Discover: companies matching the ICP filters (free)" },
-  { key: "icp_scan_agent", n: 3, name: "ICP Scanner", job: "Hunter firmographics + website, job boards, G2 → fit verdict with evidence" },
   { key: "research_agent", n: 2, name: "Company Research Agent", job: "Website, G2, Indeed, Wellfound, Greenhouse/Lever/Ashby → quoted evidence" },
   { key: "qualification_agent", n: 3, name: "ICP Qualification Agent", job: "Stage 2 rubric over the evidence, with an explanation" },
   { key: "contact_agent", n: 4, name: "Contact Discovery Agent", job: "POC hierarchy + Hunter.io email finder/verifier" },

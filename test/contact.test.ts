@@ -23,6 +23,11 @@ const PEOPLE: Record<string, Record<string, any[]>> = {
     senior: [person("Lena", "Park", "Head of Security", "lena@brainy.example")],
   },
   "founded.example": { executive: [person("Sam", "Lee", "Co-Founder", "sam@other.example")], senior: [] },
+  // Like brain.co: the CEO has no email; executives with emails have titles off the role list.
+  "leaders.example": {
+    executive: [{ ...person("Dan", "Ash", "CEO", ""), value: null }, { ...person("Zara", "Ben", "Head of Government Engineering", "zara@leaders.example"), department: "it" }, { ...person("Shay", "Sp", "Head of Design", "shay@leaders.example"), department: "design" }],
+    senior: [],
+  },
 };
 const searches: string[] = [];
 globalThis.fetch = (async (url: string) => {
@@ -77,4 +82,13 @@ test("an email on another domain is never used", async () => {
   assert.equal(ct.email, null);
   assert.equal(company.status, "contact_unavailable");
   assert.match(ct.alternatives, /not on founded\.example/);
+});
+
+test("no usable email for anyone on the role list: falls back to a senior leader Hunter has an email for", async () => {
+  const { ct, company } = await find("leaders.example");
+  assert.equal(ct.full_name, "Zara Ben", ct.rationale);
+  assert.equal(ct.email, "zara@leaders.example");
+  assert.equal(ct.role_label, "Senior leader");
+  assert.match(ct.rationale, /Skipped for lack of a usable email: Dan Ash \(CEO\)/);
+  assert.ok(["contact_identified", "outreach_pending_approval"].includes(company.status), company.status);
 });

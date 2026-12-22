@@ -39,7 +39,7 @@ test("a company awaiting review gets an early draft with no recipient, and it ca
   assert.match(d.body, /^Hi there,/);
   assert.match(d.rationale, /^Early draft/);
   assert.equal(get<any>("SELECT status FROM companies WHERE id=?", [id]).status, "needs_human_review"); // stage untouched
-  await assert.rejects(approveAndSend(d.id, {}, "growth_lead"), /early draft with no recipient/);
+  await assert.rejects(approveAndSend(d.id, {}, "growth_lead"), /Qualify this company first/);
   assert.equal(get<any>("SELECT status FROM drafts WHERE id=?", [d.id]).status, "pending_approval");
 });
 
@@ -95,4 +95,16 @@ test("marking the company not a fit withdraws its early draft", async () => {
   const d = await early(id);
   setStatus(id, "not_a_fit", "growth_lead", "nope", { force: true });
   assert.equal(get<any>("SELECT status FROM drafts WHERE id=?", [d.id]).status, "superseded");
+});
+
+test("a qualified company with no contact email is sent to the fixed address", async () => {
+  const id = insert("companies", { name: "NoMail", domain: "nomail.example", website: "https://nomail.example", status: "contact_unavailable", icp_decision: "icp_fit" });
+  insert("contacts", { company_id: id, full_name: "Dan Ash", first_name: "Dan", title: "CEO", is_primary: 1, verification_status: "rejected" });
+  const dId = insert("drafts", { company_id: id, contact_id: null, kind: "initial", subject: "SOC 2 at NoMail", body: "Hi Dan,\n\nSaw your SOC 2 push.\n\nWorth a chat?\n\nAryan", body_original: "x", subject_original: "x", status: "pending_approval", meta: JSON.stringify({ early: true }) });
+  const r: any = await approveAndSend(dId, {}, "growth_lead");
+  assert.equal(r.sent, true);
+  const m = get<any>("SELECT to_addr FROM messages WHERE draft_id=?", [dId]);
+  assert.equal(m.to_addr, "info@dayoneconsulting.in");
+  assert.equal(get<any>("SELECT status FROM companies WHERE id=?", [id]).status, "email_sent");
+  assert.ok(get<any>("SELECT contact_id FROM threads WHERE id=?", [r.threadId]).contact_id, "the thread keeps the named person");
 });

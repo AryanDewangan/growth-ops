@@ -38,6 +38,12 @@ export function isProspectAddress(email: string): boolean {
 
 /** Where an email or invite really goes: always ALL_MAIL_TO, except the test conversation, which goes
  *  to the address you typed for it. `original` is who it was meant for. */
+/** Qualified companies can be emailed with no contact email: every prospect email goes to ALL_MAIL_TO anyway. */
+export const FIXED_RECIPIENT_STATUSES = ["icp_qualified", "contact_identified", "contact_unavailable", "outreach_pending_approval"];
+export function sendableWithoutContact(companyStatus: string | null | undefined): boolean {
+  return FIXED_RECIPIENT_STATUSES.includes(String(companyStatus));
+}
+
 export function deliveryTarget(to: string): { to: string; redirected: boolean; original: string } {
   const t = to.trim().toLowerCase();
   if (t && t !== ALL_MAIL_TO && isTestAddress(t)) return { to: t, redirected: false, original: to };

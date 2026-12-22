@@ -2,7 +2,7 @@
 // counters, conversations, the agent's reading of each reply, the action log including silences,
 // meetings, and the disagreement score). One read, polled by the page every few seconds.
 import { all, get, parseJSON } from "./db.ts";
-import { ALL_MAIL_TO, deliveryTarget } from "./guardrails.ts";
+import { ALL_MAIL_TO, deliveryTarget, sendableWithoutContact } from "./guardrails.ts";
 import { formatIst } from "./scheduling-rules.ts";
 import { editRatio } from "./util/text.ts";
 
@@ -22,7 +22,7 @@ function icpCompanies() {
   return rows.map((c) => {
     const evidence = all<any>(`SELECT signal, quote, source_type, url, title, verification, strength FROM evidence WHERE company_id=?
       ORDER BY CASE strength WHEN 'strong' THEN 0 WHEN 'moderate' THEN 1 ELSE 2 END, CASE verification WHEN 'verified' THEN 0 ELSE 1 END, id LIMIT 3`, [c.id]);
-    const ct = get<any>("SELECT full_name, title, email, verification_status, linkedin FROM contacts WHERE company_id=? ORDER BY is_primary DESC, role_rank DESC LIMIT 1", [c.id]);
+    const ct = get<any>("SELECT full_name, title, email, verification_status, linkedin FROM contacts WHERE company_id=? ORDER BY is_primary DESC, CASE WHEN email IS NULL THEN 1 ELSE 0 END, COALESCE(role_rank, 99), id DESC LIMIT 1", [c.id]);
     return {
       id: c.id, name: c.name, domain: c.domain, website: c.website, score: c.icp_score, decision: c.icp_decision, status: c.status,
       funding: [c.funding_stage, c.funding_amount].filter(Boolean).join(" · "),
@@ -35,13 +35,13 @@ function icpCompanies() {
 
 function reviewQueue() {
   return all<any>(`SELECT d.id, d.kind, d.subject, d.body, d.body_original, d.subject_original, d.lint, d.meta, d.created_at, d.contact_id,
-      c.id company_id, c.name company_name, ct.full_name contact_name, ct.email contact_email, ct.title contact_title
+      c.id company_id, c.name company_name, c.status company_status, ct.full_name contact_name, ct.email contact_email, ct.title contact_title
     FROM drafts d JOIN companies c ON c.id=d.company_id LEFT JOIN contacts ct ON ct.id=d.contact_id
     WHERE d.status='pending_approval' AND ${NOT_TEST} ORDER BY d.id DESC LIMIT 20`).map((d) => {
     const meta = parseJSON<any>(d.meta, {});
     return {
       ...d, meta: undefined, lint: parseJSON<any[]>(d.lint, []),
-      early: Boolean(meta.early && !d.contact_id), followupNumber: meta.followupNumber ?? null,
+      early: Boolean(meta.early && !d.contact_id), needsQualifying: !d.contact_email && !sendableWithoutContact(d.company_status), followupNumber: meta.followupNumber ?? null,
       changedPct: pct(editRatio(d.body_original || d.body, d.body)), deliverTo: ALL_MAIL_TO,
     };
   });
