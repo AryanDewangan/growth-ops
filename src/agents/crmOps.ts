@@ -11,6 +11,7 @@ import { companyContext } from "./memory.ts";
 
 /** Record a CRM activity once. The same key never creates a second activity. */
 export function recordActivity(companyId: number, type: string, summary: string, key: string, payload: any = null) {
+  if (get<{ origin: string }>("SELECT origin FROM companies WHERE id=?", [companyId])?.origin === "loop_test") return; // test record: kept out of HighLevel
   const r = run("INSERT OR IGNORE INTO crm_activities (company_id, type, summary, payload, idempotency_key) VALUES (?,?,?,?,?)", [companyId, type, summary, payload ? JSON.stringify(payload) : null, key]);
   if (r.changes) enqueue({ agent: "crm_agent", companyId, key: `crm:sync:${companyId}:${key}` });
 }

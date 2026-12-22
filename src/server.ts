@@ -11,7 +11,7 @@ import "./app.ts";
 import { AGENTS } from "./app.ts";
 import { all, get, run, update, insert, parseJSON, ROOT } from "./db.ts";
 import { env, getSettings, saveSettings, integrationStatus, activeCrm, activeCalendar } from "./config.ts";
-import { enqueue, startWorker, retryTask, log } from "./orchestrator.ts";
+import { enqueue, startWorker, retryTask, log, runNow } from "./orchestrator.ts";
 import { domainOf } from "./util/text.ts";
 import { existingCustomer, customerReason } from "./guardrails.ts";
 import { startScheduler, startDiscoveryRun, startManualRun } from "./scheduler.ts";
@@ -408,11 +408,12 @@ route("POST", "/api/inbox/fetch", async () => {
   return { configured: true, working: isWorking(), ...(await fetchReplies()) };
 });
 /** Paste a reply (or simulate one in local mode). It goes through the same pipeline as IMAP mail. */
-route("POST", "/api/inbox/reply", (req) => {
+route("POST", "/api/inbox/reply", async (req) => {
   const t = get<any>("SELECT t.*, ct.email FROM threads t LEFT JOIN contacts ct ON ct.id=t.contact_id WHERE t.id=?", [Number(req.body.threadId)]);
   if (!t) throw new HttpError(404, "thread not found");
   const last = get<any>("SELECT message_id, subject FROM messages WHERE thread_id=? ORDER BY id DESC LIMIT 1", [t.id]);
   const r = ingestReply({ from: req.body.from || t.email, to: env.fromEmail, subject: `Re: ${t.subject}`, text: String(req.body.body || ""), messageId: newMessageId(), inReplyTo: last?.message_id ?? null, references: [], date: new Date().toISOString() });
+  if (r.test && r.taskId) await runNow(r.taskId); // a test conversation is answered straight away
   return r;
 });
 // Inbox loop test: one real email to the test inbox, on an isolated thread whose replies are only recorded.
@@ -421,12 +422,17 @@ route("POST", "/api/inbox/loop-test", async () => {
   const to = ALL_MAIL_TO;
   if (!env.imap) throw new HttpError(400, "IMAP is not configured");
   let c = get<any>("SELECT id FROM companies WHERE domain=?", [LOOP_DOMAIN]);
-  const companyId = c ? c.id : insert("companies", { name: "Inbox loop test", domain: LOOP_DOMAIN, website: `https://${LOOP_DOMAIN}`, origin: "loop_test", status: "not_fit", description: "Internal test record for the IMAP reply loop" });
+  const companyId = c ? c.id : insert("companies", { name: "Inbox test", domain: LOOP_DOMAIN, website: `https://${LOOP_DOMAIN}`, origin: "loop_test", status: "email_sent", description: "Internal test record: a test conversation with your own inbox" });
+  // Each test starts as a fresh conversation: "email sent, waiting for a reply".
+  run("UPDATE companies SET status='email_sent', name='Inbox test' WHERE id=?", [companyId]);
+  run("UPDATE meetings SET status='cancelled' WHERE company_id=? AND status IN ('proposing','awaiting_prospect','confirming')", [companyId]);
+  run("UPDATE threads SET state='closed' WHERE company_id=?", [companyId]);
   let ct = get<any>("SELECT id FROM contacts WHERE company_id=?", [companyId]);
-  const contactId = ct ? ct.id : insert("contacts", { company_id: companyId, full_name: "Test inbox", first_name: "Test", email: to });
-  const subject = `Inbox loop test ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`;
-  const threadId = insert("threads", { company_id: companyId, contact_id: contactId, subject, state: "paused" });
-  const body = "This is a test from Sprinto Growth Ops.\n\nReply to this email with any short message. Within 5 minutes the reply should appear in the app's Inbox page.";
+  const contactId = ct ? ct.id : insert("contacts", { company_id: companyId, full_name: "Test inbox", first_name: "Test", email: to, is_primary: 1 });
+  run("UPDATE contacts SET email=?, is_primary=1 WHERE id=?", [to, contactId]);
+  const subject = `Inbox test ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  const threadId = insert("threads", { company_id: companyId, contact_id: contactId, subject, state: "awaiting_reply" });
+  const body = "Hi,\n\nThis is a test from Sprinto Growth Ops, standing in for a first email to a prospect.\n\nReply as a prospect would, for example \"Sounds good, let's talk next week\", \"Not interested, thanks\" or \"Maybe later\". With the app open, the agent reads your reply within about a minute, tags it Interested, Not interested or Needs human review, and if you're interested it answers with times and the booking link.\n\nBest,\nAryan";
   const { messageId, delivery } = await sendEmail({ to, subject, body });
   insert("messages", { thread_id: threadId, direction: "out", from_addr: env.fromEmail, to_addr: to, subject, body, message_id: messageId, delivery });
   run("UPDATE threads SET last_outbound_at=datetime('now') WHERE id=?", [threadId]);

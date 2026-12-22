@@ -54,17 +54,17 @@ test("existing customers are never researched: qualification short-circuits", as
   saveSettings({ icp: { existingCustomerDomains: [] } } as any);
 });
 
-test("fixed recipient: every email and invite goes to blacklistgamers05@gmail.com, and the send record says so", async () => {
-  assert.deepEqual(deliveryTarget("asha@co.example"), { to: "blacklistgamers05@gmail.com", redirected: true, original: "asha@co.example" });
+test("fixed recipient: every email and invite goes to info@dayoneconsulting.in, and the send record says so", async () => {
+  assert.deepEqual(deliveryTarget("asha@co.example"), { to: "info@dayoneconsulting.in", redirected: true, original: "asha@co.example" });
   saveSettings({ outreach: { testInbox: "growth-test@sprinto.example" } } as any); // the old setting no longer changes anything
-  assert.equal(deliveryTarget("asha@co.example").to, "blacklistgamers05@gmail.com");
+  assert.equal(deliveryTarget("asha@co.example").to, "info@dayoneconsulting.in");
   saveSettings({ outreach: { testInbox: "" } } as any);
   const c = company();
   run("UPDATE companies SET status='outreach_pending_approval' WHERE id=?", [c.id]);
   const draftId = insert("drafts", { company_id: c.id, contact_id: c.contact, kind: "initial", body_original: "Hi Asha,\n\nIs a short call worth it?\n\nBest", body: "Hi Asha,\n\nIs a short call worth it?\n\nBest", subject: "SOC 2", status: "pending_approval" });
   await approveAndSend(draftId, {}, "growth_lead");
   const h = get<any>("SELECT reason FROM status_history WHERE company_id=? ORDER BY id DESC LIMIT 1", [c.id]);
-  assert.match(h.reason, /delivered to blacklistgamers05@gmail\.com/);
+  assert.match(h.reason, /delivered to info@dayoneconsulting\.in/);
 });
 
 test("a correction keeps the situation and which parts changed", async () => {

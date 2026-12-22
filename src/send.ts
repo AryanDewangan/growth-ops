@@ -23,7 +23,7 @@ export async function approveAndSend(draftId: number, final: { subject?: string;
   if (draft.status !== "pending_approval" && draft.status !== "approved" && draft.status !== "failed") throw new Error(`draft is ${draft.status}`);
   if (draft.kind === "initial" && actor !== "growth_lead") throw new Error("First outreach emails require the Growth Lead's explicit approval.");
   const s = getSettings();
-  if (actor === "system" && ((draft.kind === "followup" && s.followups.requireApproval) || (draft.kind === "scheduling" && s.scheduling.requireApproval) || draft.kind === "reply")) {
+  if (actor === "system" && ((draft.kind === "followup" && s.followups.requireApproval) || ((draft.kind === "scheduling" || draft.kind === "reply") && s.scheduling.requireApproval))) {
     throw new Error(`${draft.kind} emails need approval under current settings`);
   }
   const contact = get<any>("SELECT * FROM contacts WHERE id=?", [draft.contact_id]);

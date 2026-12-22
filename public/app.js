@@ -435,7 +435,7 @@ function LiveInbox({ threads, reload }) {
     return html`<div class=${"conv " + (isOpen ? "open" : "")}>
       <button type="button" class="conv-row" aria-expanded=${isOpen} onClick=${() => setOpen(isOpen ? null : t.id)}>
         <span class="row" style="justify-content:space-between;gap:8px">
-          <b>${t.company_name}</b>
+          <b>${t.company_name}${t.company_origin === "loop_test" ? html` <span class="badge">Test</span>` : null}</b>
           <span>${lastIn ? (lastIn.read ? html`<${ReplyVerdict} v=${lastIn.verdict} />` : html`<span class="badge info">New reply · not read yet</span>`) : html`<span class="badge">Awaiting reply</span>`}</span>
         </span>
         <span class="small">${t.subject}</span>
@@ -470,7 +470,7 @@ function LiveReadings({ readings, counts, reload }) {
     ${!readings.length && html`<${Empty}>No replies read yet. Each reply will show its tag, the agent's reason, and the words it based that on.<//>`}
     ${readings.length && !shown.length ? html`<${Empty}>No replies with this tag.<//>` : null}
     ${shown.map((r) => html`<div class="reading">
-      <div class="row" style="justify-content:space-between;gap:8px"><span><${ReplyVerdict} v=${r.v} />${r.byYou ? html` <span class="badge">your call</span>` : null} <span class="badge">${pretty(r.label)}</span> <b class="small">${r.company_name}</b></span><span class="small muted">${r.confidence} confidence · ${r.by}</span></div>
+      <div class="row" style="justify-content:space-between;gap:8px"><span><${ReplyVerdict} v=${r.v} />${r.byYou ? html` <span class="badge">your call</span>` : null} <span class="badge">${pretty(r.label)}</span> <b class="small">${r.company_name}</b>${r.isTest ? html` <span class="badge">Test</span>` : null}</span><span class="small muted">${r.confidence} confidence · ${r.by}</span></div>
       <blockquote>“${r.quote || r.body}”</blockquote>
       <div class="small"><b>Why:</b> ${r.reason}</div>
       <div class="small muted"><b>Did:</b> ${r.needsHuman && !r.handled ? "Waiting for your review" : r.action}</div>
@@ -518,7 +518,10 @@ function Live() {
         </div>
         <div class="small muted" style="margin-top:8px">${c.awaitingReview} draft${c.awaitingReview === 1 ? "" : "s"} waiting for your review</div>
       <//>
-      <${LivePanel} n="4" title="Conversations" sub="Your inbox: every email and reply, updating live">
+      <${LivePanel} n="4" title="Conversations" sub="Your inbox: every email and reply, updating live" right=${html`<${Btn} sm onClick=${async () => {
+        try { const r = await api("/api/inbox/loop-test", { method: "POST" }); toast(r.sent ? `Test email sent to ${v.deliverTo}. Reply to it as a prospect would.` : "Test email recorded locally (no mail service connected)."); reload(); }
+        catch (e) { toast(`Couldn't send the test email: ${e.message}`, true); }
+      }}>Send test email<//>`}>
         <${LiveInbox} threads=${v.conversations} reload=${reload} />
       <//>
       <${LivePanel} n="5" title="Agent's reading" sub="Each reply tagged interested, not interested or needs human review, with the reason and the exact words">

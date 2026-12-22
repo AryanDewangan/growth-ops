@@ -158,7 +158,7 @@ test("booking: event on the default calendar in Zoho's GMT format, invite to the
     const post = m.api().find((c) => c.init.method === "POST")!;
     const ev = JSON.parse(new URL(post.url).searchParams.get("eventdata")!);
     assert.deepEqual(ev.dateandtime, { timezone: "Asia/Kolkata", start: "20261222T053000Z", end: "20261222T060000Z" });
-    assert.deepEqual(ev.attendees, [{ email: "blacklistgamers05@gmail.com", permission: 1, attendance: 1 }]);
+    assert.deepEqual(ev.attendees, [{ email: "info@dayoneconsulting.in", permission: 1, attendance: 1 }]);
     assert.equal(ev.notify_attendee, 2);
     assert.match(ev.description, /\[sgo-meeting-7\]/);
   } finally {

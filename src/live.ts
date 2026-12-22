@@ -65,10 +65,10 @@ function counters() {
 
 /** The inbox on the Live page: every conversation, newest activity first, with its whole thread. */
 function conversations() {
-  const threads = all<any>(`SELECT t.id, t.subject, t.state, t.followups_sent, c.id company_id, c.name company_name, c.status company_status,
+  const threads = all<any>(`SELECT t.id, t.subject, t.state, t.followups_sent, c.id company_id, c.name company_name, c.status company_status, c.origin company_origin,
       ct.full_name contact_name, ct.email contact_email, (SELECT MAX(m.id) FROM messages m WHERE m.thread_id=t.id) last_id
     FROM threads t JOIN companies c ON c.id=t.company_id LEFT JOIN contacts ct ON ct.id=t.contact_id
-    WHERE ${NOT_TEST} AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=t.id) ORDER BY last_id DESC LIMIT 25`);
+    WHERE EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=t.id) ORDER BY last_id DESC LIMIT 25`);
   return threads.map((t) => ({
     ...t,
     messages: all<any>(`SELECT id, direction, from_addr, to_addr, subject, substr(body,1,2000) body, at, delivery, intent, needs_human, handled, handled_note, analysis
@@ -90,15 +90,15 @@ function verdictOf(intent: string | null, needsHuman: boolean): string | null {
 }
 
 function readings() {
-  return all<any>(`SELECT m.id, m.analysis, m.intent, m.needs_human, m.handled, m.handled_note, m.at, m.from_addr, substr(m.body,1,400) body, c.id company_id, c.name company_name
+  return all<any>(`SELECT m.id, m.analysis, m.intent, m.needs_human, m.handled, m.handled_note, m.at, m.from_addr, substr(m.body,1,400) body, c.id company_id, c.name company_name, c.origin company_origin
     FROM messages m JOIN threads t ON t.id=m.thread_id JOIN companies c ON c.id=t.company_id
-    WHERE m.direction='in' AND m.analysis IS NOT NULL AND ${NOT_TEST} ORDER BY m.id DESC LIMIT 60`).map((m) => {
+    WHERE m.direction='in' AND m.analysis IS NOT NULL ORDER BY m.id DESC LIMIT 60`).map((m) => {
     const a = parseJSON<any>(m.analysis, {});
     return {
       id: m.id, company_id: m.company_id, company_name: m.company_name, from: m.from_addr, at: m.at,
       label: m.intent || a.intent, reason: a.why || a.summary, summary: a.summary, quote: a.quote || null, body: m.body,
       confidence: a.confidence, by: a.by, needsHuman: Boolean(m.needs_human), action: m.handled_note || a.recommended_action,
-      verdict: a.human_verdict || a.verdict || verdictOf(m.intent || a.intent, Boolean(m.needs_human)), byYou: Boolean(a.human_verdict), handled: Boolean(m.handled),
+      verdict: a.human_verdict || a.verdict || verdictOf(m.intent || a.intent, Boolean(m.needs_human)), byYou: Boolean(a.human_verdict), handled: Boolean(m.handled), isTest: m.company_origin === "loop_test",
     };
   });
 }
@@ -141,7 +141,7 @@ function disagreement() {
 /** How many replies carry each tag (all of them, not just the ones listed). */
 function readingCounts() {
   const counts: Record<string, number> = { interested: 0, not_interested: 0, needs_human: 0, no_reply: 0, unread: 0 };
-  for (const m of all<any>(`SELECT m.intent, m.needs_human, m.analysis FROM messages m JOIN threads t ON t.id=m.thread_id JOIN companies c ON c.id=t.company_id WHERE m.direction='in' AND ${NOT_TEST}`)) {
+  for (const m of all<any>(`SELECT m.intent, m.needs_human, m.analysis FROM messages m JOIN threads t ON t.id=m.thread_id JOIN companies c ON c.id=t.company_id WHERE m.direction='in'`)) {
     const a = parseJSON<any>(m.analysis, null);
     const v = a ? a.human_verdict || a.verdict || verdictOf(m.intent || a.intent, Boolean(m.needs_human)) : "unread";
     counts[v] = (counts[v] || 0) + 1;

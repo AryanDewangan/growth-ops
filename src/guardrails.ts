@@ -21,7 +21,7 @@ export const customerReason = (d: string) => `${d} is an existing Sprinto custom
 /** Hard rule: every email, follow-up and calendar invite goes to this one address, whoever the prospect is.
  *  It is the Resend account owner's address: Resend's test sender (onboarding@resend.dev) delivers only there.
  *  Not a setting: change it only here, in code. */
-export const ALL_MAIL_TO = "blacklistgamers05@gmail.com";
+export const ALL_MAIL_TO = "info@dayoneconsulting.in";
 
 /** Where an email or invite really goes: always ALL_MAIL_TO. `original` is who it was meant for. */
 export function deliveryTarget(to: string): { to: string; redirected: boolean; original: string } {
@@ -31,6 +31,8 @@ export function deliveryTarget(to: string): { to: string; redirected: boolean; o
 
 /** Suppression list (MU-AIAS S5 p17): an address that declined or opted out is never emailed again. */
 export function suppress(email: string, companyId: number | null, reason: string) {
+  // The inbox test writes to your own inbox: a "no" there must not block it.
+  if (companyId && get<{ origin: string }>("SELECT origin FROM companies WHERE id=?", [companyId])?.origin === "loop_test") return;
   run("INSERT OR IGNORE INTO suppressions (email, company_id, reason) VALUES (?,?,?)", [email.trim().toLowerCase(), companyId, reason]);
 }
 export function suppressed(email: string | null | undefined): string | null {

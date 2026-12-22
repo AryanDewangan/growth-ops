@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { all, get, insert, run, update, parseJSON } from "../db.ts";
 import { getSettings } from "../config.ts";
-import { registerAgent, enqueue, log, NeedsHuman, Permanent, type TaskCtx } from "../orchestrator.ts";
+import { registerAgent, enqueue, log, runNow, NeedsHuman, Permanent, type TaskCtx } from "../orchestrator.ts";
 import { setStatus, type Status } from "../status.ts";
 import { llmEnabled, structured } from "../llm.ts";
 import { suppress } from "../guardrails.ts";
@@ -140,7 +140,7 @@ export function threadFor(h: MailHeaders & { toAll?: string[]; to?: any }): any 
   return null;
 }
 
-export function ingestReply(mail: IncomingEmail): { messageId: number | null; matched: boolean } {
+export function ingestReply(mail: IncomingEmail): { messageId: number | null; matched: boolean; taskId?: number | null; test?: boolean } {
   const thread: any = threadFor(mail);
   if (!thread) {
     // Not ours: nothing about it is stored or logged (the mailbox may hold personal mail).
@@ -152,20 +152,17 @@ export function ingestReply(mail: IncomingEmail): { messageId: number | null; ma
   if (!r.changes) return { messageId: null, matched: true };
   const id = Number(r.lastInsertRowid);
   run("UPDATE threads SET last_inbound_at=datetime('now'), state='replied', next_followup_at=NULL WHERE id=?", [thread.id]);
-  // Inbox loop test: record the reply and stop. No status change, CRM sync or reply agent.
-  if (get<any>("SELECT origin FROM companies WHERE id=?", [thread.company_id])?.origin === "loop_test") {
-    const ours = get<any>("SELECT message_id FROM messages WHERE thread_id=? AND direction='out' ORDER BY id DESC LIMIT 1", [thread.id])?.message_id;
-    const byId = Boolean(ours && (mail.inReplyTo === ours || mail.references.includes(ours)));
-    log("reply_agent", `Inbox loop test: reply received (matched ${byId ? "by message id" : "by sender/subject"})`);
-    return { messageId: id, matched: true };
-  }
+  // Inbox test: the reply goes through the same reading and answering as a prospect's, and is
+  // handled straight away (you started it). It never touches HighLevel or the suppression list.
+  const test = get<any>("SELECT origin FROM companies WHERE id=?", [thread.company_id])?.origin === "loop_test";
+  if (test) log("reply_agent", "Inbox test: reply received; reading it now", { companyId: thread.company_id });
   // A reply supersedes any follow-up still waiting for approval.
   run("UPDATE drafts SET status='superseded' WHERE thread_id=? AND kind='followup' AND status='pending_approval'", [thread.id]);
   const st = get<any>("SELECT status FROM companies WHERE id=?", [thread.company_id]).status as Status;
   if (["email_sent", "follow_up_due", "no_response", "rejected"].includes(st)) setStatus(thread.company_id, "replied", "reply_agent", `Reply from ${mail.from}`);
   recordActivity(thread.company_id, "email_received", `Reply from ${mail.from}: “${mail.subject}”`, `inbound:${mail.messageId}`);
-  enqueue({ agent: "reply_agent", companyId: thread.company_id, input: { messageId: id }, key: `reply:${id}` });
-  return { messageId: id, matched: true };
+  const taskId = enqueue({ agent: "reply_agent", companyId: thread.company_id, input: { messageId: id }, key: `reply:${id}` });
+  return { messageId: id, matched: true, taskId, test };
 }
 
 function lastOutbound(threadId: number) {
@@ -313,7 +310,8 @@ async function handleReply(ctx: TaskCtx) {
     case "interested": {
       if (status() !== "interested") setStatus(companyId, "interested", "reply_agent", a.summary);
       const p = await proposeSlots(companyId, thread.id, { notBefore: periodStart(a.earliest_date) });
-      done(`Offered slots (draft #${p.draftId})`);
+      const sent = await autoSend(p.draftId, (m) => ctx.log(m, null, "warn"));
+      done(sent ? `Sent times and the booking link (email #${p.draftId})` : `Offered slots (draft #${p.draftId}, waiting for your approval)`);
       return { intent: a.intent, draftId: p.draftId };
     }
     case "scheduling_answer": {
@@ -323,7 +321,8 @@ async function handleReply(ctx: TaskCtx) {
         setStatus(companyId, "needs_human_review", "reply_agent", "Scheduling reply could not be matched to a time");
         throw new NeedsHuman("Could not tell which time they meant");
       }
-      done(`Scheduling: ${r.outcome}`);
+      const sent = await autoSend((r as any).draftId, (m) => ctx.log(m, null, "warn"));
+      done(`Scheduling: ${r.outcome}${sent ? " (sent)" : ""}`);
       return r;
     }
     case "not_interested":
@@ -359,7 +358,8 @@ async function handleReply(ctx: TaskCtx) {
       const cc = companyContext(companyId)!;
       const body = `Hi ${cc.primary?.first_name || "there"},\n\n${a.questions.map((q) => q.answer).join("\n\n")}\n\nHappy to go deeper on a 30-minute call if useful.\n\nBest,\n${getSettings().growthLeadName}\nSprinto`;
       const draftId = createDraft({ company_id: companyId, contact_id: thread.contact_id, thread_id: thread.id, kind: "reply", subject: `Re: ${thread.subject}`, body: withBookingLink(body, a.verdict || null), rationale: "Answers drawn only from the Sprinto knowledge base.", generated_by: a.by, prefs: activePreferences(companyId), meta: { allowedText: `30 minutes\n${bookingLink() || ""}` } });
-      done(`Drafted answer #${draftId} for approval`);
+      const sent = await autoSend(draftId, (m) => ctx.log(m, null, "warn"));
+      done(sent ? `Sent answer #${draftId} with the booking link` : `Drafted answer #${draftId} for approval`);
       return { intent: a.intent, draftId };
     }
     default:
@@ -370,13 +370,26 @@ async function handleReply(ctx: TaskCtx) {
 
 registerAgent("reply_agent", handleReply);
 
+/** Sends the agent's answer to a prospect who replied, unless Settings say scheduling emails need approval. */
+async function autoSend(draftId: number | undefined, note: (m: string) => void) {
+  if (!draftId || getSettings().scheduling.requireApproval) return false;
+  const { approveAndSend } = await import("../send.ts");
+  try {
+    await approveAndSend(draftId, {}, "system");
+    return true;
+  } catch (e: any) {
+    note(`Not sent automatically (left for your approval): ${e.message}`);
+    return false;
+  }
+}
+
 // ---------- follow-ups ----------
 async function followupSweep(ctx: TaskCtx) {
   const s = getSettings().followups;
   const now = new Date();
   let drafted = 0;
   let closed = 0;
-  const threads = all<any>("SELECT t.*, c.status company_status FROM threads t JOIN companies c ON c.id=t.company_id WHERE t.state IN ('awaiting_reply','paused') AND t.last_outbound_at IS NOT NULL");
+  const threads = all<any>("SELECT t.*, c.status company_status FROM threads t JOIN companies c ON c.id=t.company_id WHERE t.state IN ('awaiting_reply','paused') AND t.last_outbound_at IS NOT NULL AND c.origin IS NOT 'loop_test'");
   for (const t of threads) {
     if (t.paused_until && Date.parse(t.paused_until) > now.getTime()) continue;
     if (t.state === "paused") run("UPDATE threads SET state='awaiting_reply' WHERE id=?", [t.id]);
@@ -466,7 +479,9 @@ export async function fetchReplies() {
       if (b.aborted) bounced++;
       continue;
     }
-    if (ingestReply(m).matched) matched++;
+    const r = ingestReply(m);
+    if (r.matched) matched++;
+    if (r.test && r.taskId) await runNow(r.taskId);
   }
   return { fetched: mails.length, matched, bounced };
 }
@@ -485,7 +500,8 @@ export async function resolveReply(messageId: number, action: "mark_interested" 
   const st = get<any>("SELECT status FROM companies WHERE id=?", [cid]).status;
   if (action === "mark_interested" || action === "propose_slots") {
     setStatus(cid, "interested", "growth_lead", note || "Marked interested after review", { force: true });
-    await proposeSlots(cid, thread.id, { manual: true });
+    const p = await proposeSlots(cid, thread.id, { manual: true });
+    await autoSend(p.draftId, (m) => log("reply_agent", m, { companyId: cid, level: "warn" }));
   } else if (action === "mark_rejected") {
     setStatus(cid, "rejected", "growth_lead", note || "Marked rejected after review", { force: true });
     run("UPDATE threads SET state='closed', next_followup_at=NULL WHERE id=?", [thread.id]);

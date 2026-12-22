@@ -32,7 +32,8 @@ export async function busyFor(excludeMeetingId: number | null, companyId: number
   }
   const holdDays = getSettings().scheduling.holdDays;
   const dur = schedCfg().durationMinutes * 60000;
-  const holds = all<any>("SELECT id, status, proposed_slots, start_utc, updated_at FROM meetings WHERE status IN ('awaiting_prospect','confirming') AND id IS NOT ?", [excludeMeetingId]);
+  // Times offered in an inbox test don't hold anything back from real prospects.
+  const holds = all<any>("SELECT m.id, m.status, m.proposed_slots, m.start_utc, m.updated_at FROM meetings m JOIN companies c ON c.id=m.company_id WHERE m.status IN ('awaiting_prospect','confirming') AND m.id IS NOT ? AND c.origin IS NOT 'loop_test'", [excludeMeetingId]);
   for (const m of holds) {
     if (m.status === "confirming" && m.start_utc) busy.push({ start: m.start_utc, end: new Date(Date.parse(m.start_utc) + dur).toISOString(), kind: "intro_call", title: "pending confirmation" });
     if (m.status === "awaiting_prospect" && Date.now() - Date.parse(m.updated_at + "Z") < holdDays * 86400000) {

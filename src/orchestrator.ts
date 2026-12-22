@@ -183,6 +183,17 @@ export function stopWorker() {
 }
 
 /** Run until the queue has nothing due (CLI and tests). */
+/** Runs one queued task right away, even outside the work window. Only for what the user just
+ *  started themselves (an inbox test reply); everything else waits for the window. */
+export async function runNow(taskId: number) {
+  const row = get<any>(
+    `UPDATE tasks SET status='running', started_at=datetime('now'), attempts=attempts+1, owner='${WORKER_ID}', heartbeat_at=datetime('now')
+     WHERE id=? AND status='queued' RETURNING id, run_id, agent, company_id, input, attempts, max_attempts`,
+    [taskId],
+  );
+  if (row) await execute({ ...row, input: parseJSON(row.input, null) });
+}
+
 export async function drain(maxMs = 30 * 60000) {
   const start = Date.now();
   startWorker();

@@ -26,7 +26,7 @@ test("live view has all 8 panels with real records", () => {
   logSilent("followup_agent", co, "no reply yet"); // deduplicated
 
   const v = liveView();
-  assert.equal(v.deliverTo, "blacklistgamers05@gmail.com");
+  assert.equal(v.deliverTo, "info@dayoneconsulting.in");
   assert.equal(v.icp[0].name, "Acme");
   assert.equal(v.icp[0].reasons[0].url, "https://acme.example/trust");
   assert.equal(v.icp[0].contact.demoOnly, true);

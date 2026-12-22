@@ -1,6 +1,6 @@
 # Reply eval: interested, not interested, or needs a human
 
-Run 2026-12-22 20:17 UTC · reader: **rules (no model)** · LLM judge: off
+Run 2026-12-22 20:33 UTC · reader: **rules (no model)** · LLM judge: off
 
 **Ship:** 0 critical failures.
 

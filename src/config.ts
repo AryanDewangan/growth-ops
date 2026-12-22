@@ -129,7 +129,9 @@ export const DEFAULT_SETTINGS = {
     maxOffersPerDay: 1,
     holdDays: 3,            // offered slots are held for this long so two prospects aren't offered the same time
     silenceFollowupBusinessDays: 2,
-    requireApproval: true,
+    // false: once a prospect replies, the agent sends its answer itself (times + booking link for
+    // interested, KB-only answers, confirmations). First emails always need your approval.
+    requireApproval: false,
     // No intro calls on these IST dates (national holidays and the year-end break). Edit in Settings.
     holidays: ["2026-12-25", "2026-12-31", "2027-01-01", "2027-01-26", "2027-03-22", "2027-08-15", "2027-10-02", "2027-10-29", "2027-12-24", "2027-12-25", "2027-12-31"] as string[],
   },
