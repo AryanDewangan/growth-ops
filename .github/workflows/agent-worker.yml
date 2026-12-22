@@ -1,0 +1,34 @@
+# Runs the agents and scrapers for the hosted app. Started by "Scan for companies"
+# (the app calls GitHub's workflow_dispatch API), or by hand from the Actions tab.
+# It works for the one-hour window the Scan opened, then stops.
+name: Agent worker
+
+on:
+  workflow_dispatch:
+
+# One worker at a time; a second Scan while one runs simply extends the window it's working in.
+concurrency:
+  group: agent-worker
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --omit=dev
+      - name: Run the agents for the work window
+        env:
+          # The whole .env file (all keys, including DATABASE_URL), saved as one repository secret.
+          APP_ENV: ${{ secrets.APP_ENV }}
+        run: |
+          printf '%s\n' "$APP_ENV" > .env
+          node --env-file=.env src/worker.ts

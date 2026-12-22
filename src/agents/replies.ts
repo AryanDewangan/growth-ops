@@ -352,7 +352,7 @@ async function followupSweep(ctx: TaskCtx) {
   const sc = getSettings().scheduling;
   for (const m of all<any>("SELECT * FROM meetings WHERE status='awaiting_prospect'")) {
     const since = m.updated_at.replace(" ", "T") + "Z";
-    const nudged = get("SELECT 1 FROM drafts WHERE meeting_id=? AND json_extract(meta,'$.nudge')=1", [m.id]);
+    const nudged = get("SELECT 1 FROM drafts WHERE meeting_id=? AND jbool(meta,'$.nudge')", [m.id]);
     if (!nudged && businessDaysAfter(since, sc.silenceFollowupBusinessDays) <= now && !get("SELECT 1 FROM drafts WHERE meeting_id=? AND status='pending_approval'", [m.id])) {
       const cc = companyContext(m.company_id)!;
       createDraft({ company_id: m.company_id, contact_id: m.contact_id, thread_id: m.thread_id, kind: "scheduling", subject: "Re: intro call", body: `Hi ${cc.primary?.first_name || "there"},\n\nDid any of those times work? Happy to find another if not.\n\nBest,\n${getSettings().growthLeadName}`, rationale: "No answer to the slot offer.", generated_by: "scheduling_agent", prefs: activePreferences(m.company_id), meeting_id: m.id, meta: { nudge: 1 } });
@@ -431,5 +431,5 @@ export async function resolveReply(messageId: number, action: "mark_interested" 
     setStatus(cid, "replied", "growth_lead", note || "Reviewed; conversation continues by hand", { force: true });
   }
   update("messages", messageId, { handled: 1, handled_note: `${action}${note ? `: ${note}` : ""} (Growth Lead)` });
-  run("UPDATE tasks SET status='succeeded', error=COALESCE(error,'')||' — resolved by Growth Lead' WHERE agent='reply_agent' AND status='waiting_human' AND json_extract(input,'$.messageId')=?", [messageId]);
+  run("UPDATE tasks SET status='succeeded', error=COALESCE(error,'')||' — resolved by Growth Lead' WHERE agent='reply_agent' AND status='waiting_human' AND jnum(input,'$.messageId')=?", [messageId]);
 }

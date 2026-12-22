@@ -61,7 +61,7 @@ export function pipelineOverview() {
     `SELECT c.id, c.name, c.domain, c.status, c.icp_score, c.icp_decision, c.funding_stage, c.funding_amount, c.updated_at,
       (SELECT full_name || COALESCE(' <' || email || '>', ' (no email)') FROM contacts WHERE company_id=c.id AND is_primary=1) contact,
       (SELECT COUNT(*) FROM drafts WHERE company_id=c.id AND status='pending_approval') drafts_waiting,
-      (SELECT COUNT(*) FROM drafts WHERE company_id=c.id AND status='pending_approval' AND contact_id IS NULL AND json_extract(meta,'$.early')) early_drafts,
+      (SELECT COUNT(*) FROM drafts WHERE company_id=c.id AND status='pending_approval' AND contact_id IS NULL AND jbool(meta,'$.early')) early_drafts,
       (SELECT COUNT(*) FROM messages m JOIN threads t ON t.id=m.thread_id WHERE t.company_id=c.id AND m.direction='out') emails_sent,
       (SELECT COUNT(*) FROM messages m JOIN threads t ON t.id=m.thread_id WHERE t.company_id=c.id AND m.direction='in') replies,
       (SELECT status || COALESCE(' ' || start_utc, '') FROM meetings WHERE company_id=c.id ORDER BY id DESC LIMIT 1) meeting

@@ -78,7 +78,7 @@ function claim(): Task | null {
   if (!isWorking()) return null; // outside the hour after a Scan click, queued tasks wait
   const row = get<any>(
     `UPDATE tasks SET status='running', started_at=datetime('now'), attempts=attempts+1, owner='${WORKER_ID}', heartbeat_at=datetime('now')
-     WHERE id = (SELECT id FROM tasks WHERE status='queued' AND next_attempt_at <= datetime('now') ORDER BY id LIMIT 1)
+     WHERE id = (SELECT id FROM tasks WHERE status='queued' AND next_attempt_at <= datetime('now') ORDER BY id LIMIT 1) AND status='queued'
      RETURNING id, run_id, agent, company_id, input, attempts, max_attempts`,
   );
   if (!row) return null;
@@ -171,6 +171,10 @@ export function startWorker() {
     }, 2000);
   if (!heartbeat) heartbeat = setInterval(() => run(`UPDATE tasks SET heartbeat_at=datetime('now') WHERE status='running' AND owner=?`, [WORKER_ID]), 20000);
   kick();
+}
+/** Tasks this process is running right now. */
+export function activeTasks() {
+  return active;
 }
 export function stopWorker() {
   if (timer) clearInterval(timer);

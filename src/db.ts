@@ -1,16 +1,91 @@
-// Central database (Agent 5's storage). Node's built-in SQLite, one file under data/.
+// Central database (Agent 5's storage).
+// - DATABASE_URL set (Supabase Postgres): the live system. Vercel, the GitHub Actions worker
+//   and the laptop all read and write the same database. SQL is translated in sqlpg.ts.
+// - Otherwise: Node's built-in SQLite, one file under data/ (tests and offline use).
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { Worker, MessageChannel, receiveMessageOnPort } from "node:worker_threads";
+import { toPg, ddlToPg, PG_FUNCTIONS } from "./sqlpg.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(here, "..");
+const PG_URL = (process.env.DATABASE_URL || "").trim();
+/** True when the app runs on Supabase Postgres instead of the local SQLite file. */
+export const isPg = Boolean(PG_URL);
+const PG_SCHEMA = (process.env.DB_SCHEMA || "app").replace(/[^a-z0-9_]/gi, "");
 const DB_PATH = process.env.DB_PATH || path.join(ROOT, "data", "growth-ops.db");
-mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
-export const db = new DatabaseSync(DB_PATH);
-db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+export const db: DatabaseSync = isPg ? (null as any) : openSqlite();
+function openSqlite() {
+  mkdirSync(path.dirname(DB_PATH), { recursive: true });
+  const d = new DatabaseSync(DB_PATH);
+  d.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+  // JSON helpers with the same meaning as their Postgres versions in sqlpg.ts.
+  const at = (doc: any, p: string) => {
+    try {
+      let v: any = JSON.parse(String(doc));
+      for (const k of p.replace(/^\$\.?/, "").split(".").filter(Boolean)) v = v?.[k];
+      return v;
+    } catch {
+      return undefined;
+    }
+  };
+  d.function("jtxt", { deterministic: true }, (doc: any, p: any) => {
+    const v = at(doc, p);
+    return v == null ? null : typeof v === "object" ? JSON.stringify(v) : String(v);
+  });
+  d.function("jnum", { deterministic: true }, (doc: any, p: any) => {
+    const n = Number(at(doc, p));
+    return at(doc, p) == null || Number.isNaN(n) ? null : n;
+  });
+  d.function("jbool", { deterministic: true }, (doc: any, p: any) => {
+    const v = at(doc, p);
+    return v && v !== "false" && v !== "0" ? 1 : 0;
+  });
+  return d;
+}
+
+// ---------- Postgres bridge ----------
+// The app's database calls are synchronous. For Postgres, a worker thread holds the connection
+// and the caller waits on a shared flag until it answers (src/pgworker.mjs).
+let pgb: { port: any; flag: Int32Array } | null = null;
+function pgBridge() {
+  if (pgb) return pgb;
+  const sab = new SharedArrayBuffer(4);
+  const { port1, port2 } = new MessageChannel();
+  const worker = new Worker(new URL("./pgworker.mjs", import.meta.url), { workerData: { sab, port: port2, url: PG_URL, schema: PG_SCHEMA }, transferList: [port2] });
+  worker.unref();
+  (port1 as any).unref?.();
+  pgb = { port: port1, flag: new Int32Array(sab) };
+  return pgb;
+}
+function pgSend(msg: { sql: string; values?: any[]; exec?: boolean }): { rows: any[]; rowCount: number } {
+  const b = pgBridge();
+  Atomics.store(b.flag, 0, 0);
+  b.port.postMessage(msg);
+  if (Atomics.wait(b.flag, 0, 0, 120000) === "timed-out") throw new Error("Database did not answer within 120 s");
+  const m = receiveMessageOnPort(b.port);
+  if (!m) throw new Error("Database reply missing");
+  const r = m.message as any;
+  if (r.error) {
+    const e: any = new Error(`Database: ${r.error}${r.detail ? ` (${r.detail})` : ""} — in: ${msg.sql.slice(0, 160)}`);
+    e.code = r.code;
+    throw e;
+  }
+  return r;
+}
+function pgQuery(sql: string, params?: Params) {
+  const p = params === undefined ? [] : Array.isArray(params) ? params.map(norm) : Object.fromEntries(Object.entries(params).map(([k, v]) => [k, norm(v)]));
+  const { text, values } = toPg(sql, p);
+  return pgSend({ sql: text, values });
+}
+/** Run SQL with no parameters (DDL, several statements). */
+export function execSql(sql: string) {
+  if (isPg) pgSend({ sql, exec: true });
+  else db.exec(sql);
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -280,13 +355,14 @@ CREATE TABLE IF NOT EXISTS actions (
   created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 `;
-db.exec(SCHEMA);
-
 // Additive migrations for databases created by earlier versions.
+const ADDED: [string, string, string][] = [];
 function addColumn(table: string, col: string, ddl: string) {
+  if (isPg) return void ADDED.push([table, col, ddl]);
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
   if (!cols.some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
 }
+if (!isPg) db.exec(SCHEMA);
 addColumn("tasks", "owner", "TEXT");
 addColumn("tasks", "heartbeat_at", "TEXT");
 // Feedback loop: each correction keeps its situation and which parts changed (hook/body/CTA).
@@ -297,9 +373,14 @@ addColumn("meetings", "rejected_slots", "TEXT NOT NULL DEFAULT '[]'");
 addColumn("meetings", "offer_round", "INTEGER NOT NULL DEFAULT 0");
 // Earlier versions could seed the same recurring preference more than once (NULL company_id
 // slips past the UNIQUE constraint). Keep the copy with the most support.
-db.exec(`DELETE FROM preferences WHERE company_id IS NULL AND id NOT IN (
-  SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY key, scope ORDER BY support_count DESC, id) rn FROM preferences WHERE company_id IS NULL) WHERE rn = 1)`);
-db.exec("CREATE UNIQUE INDEX IF NOT EXISTS preferences_global_key ON preferences(key, scope) WHERE company_id IS NULL");
+const CLEANUP = `DELETE FROM preferences WHERE company_id IS NULL AND id NOT IN (
+  SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY key, scope ORDER BY support_count DESC, id) rn FROM preferences WHERE company_id IS NULL) AS ranked WHERE rn = 1);
+CREATE UNIQUE INDEX IF NOT EXISTS preferences_global_key ON preferences(key, scope) WHERE company_id IS NULL;`;
+if (isPg) {
+  // One process at a time creates or upgrades the schema (Vercel, the worker and the laptop may start together).
+  const migrations = ADDED.map(([t, c, ddl]) => `ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS ${c} ${ddlToPg(ddl)};`).join("\n");
+  pgSend({ sql: `BEGIN; SELECT pg_advisory_xact_lock(72131); ${PG_FUNCTIONS} ${ddlToPg(SCHEMA)} ${migrations} ${CLEANUP} COMMIT;`, exec: true });
+} else db.exec(CLEANUP);
 
 // ---------- helpers ----------
 type Params = Record<string, any> | any[];
@@ -319,13 +400,19 @@ function norm(v: any): any {
 }
 
 export function all<T = any>(sql: string, params?: Params): T[] {
+  if (isPg) return pgQuery(sql, params).rows as T[];
   return db.prepare(sql).all(...bind(params)) as T[];
 }
 export function get<T = any>(sql: string, params?: Params): T | undefined {
+  if (isPg) return pgQuery(sql, params).rows[0] as T | undefined;
   return db.prepare(sql).get(...bind(params)) as T | undefined;
 }
-export function run(sql: string, params?: Params) {
-  return db.prepare(sql).run(...bind(params));
+export function run(sql: string, params?: Params): { changes: number; lastInsertRowid: number | bigint } {
+  if (isPg) {
+    const r = pgQuery(sql, params);
+    return { changes: r.rowCount, lastInsertRowid: r.rows[0]?.id ?? 0 };
+  }
+  return db.prepare(sql).run(...bind(params)) as any;
 }
 export function insert(table: string, row: Record<string, any>): number {
   const keys = Object.keys(row).filter((k) => row[k] !== undefined);
@@ -342,13 +429,13 @@ export function update(table: string, id: number, patch: Record<string, any>, id
   run(`UPDATE ${table} SET ${keys.map((k) => `${k}=@${k}`).join(",")} WHERE ${idCol}=@__id`, o);
 }
 export function tx<T>(fn: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
+  execSql(isPg ? "BEGIN" : "BEGIN IMMEDIATE");
   try {
     const r = fn();
-    db.exec("COMMIT");
+    execSql("COMMIT");
     return r;
   } catch (e) {
-    db.exec("ROLLBACK");
+    execSql("ROLLBACK");
     throw e;
   }
 }
@@ -373,7 +460,7 @@ export async function once<T>(key: string, kind: string, fn: () => Promise<T>): 
     // so refuse to repeat it automatically; a human resolves it from the Agents page.
     throw new Error(`Action ${key} was interrupted earlier; marked for manual check to avoid a duplicate.`);
   }
-  run("INSERT OR REPLACE INTO actions (idempotency_key, kind, status) VALUES (?,?, 'pending')", [key, kind]);
+  run("INSERT INTO actions (idempotency_key, kind, status) VALUES (?,?, 'pending') ON CONFLICT(idempotency_key) DO UPDATE SET kind=excluded.kind, status='pending', result=NULL, updated_at=datetime('now')", [key, kind]);
   try {
     const result = await fn();
     run("UPDATE actions SET status='done', result=?, updated_at=datetime('now') WHERE idempotency_key=?", [JSON.stringify(result ?? null), key]);

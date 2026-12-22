@@ -1,4 +1,7 @@
-import { test } from "node:test";
+import { test as nodeTest } from "node:test";
+// These tests cover the one-way copy from the local SQLite file to Supabase. When Supabase is
+// the app's own database (DATABASE_URL), that copy is switched off, so they don't apply.
+const test = (name: string, fn: (t: any) => any) => nodeTest(name, { skip: process.env.DATABASE_URL ? "Supabase is the database; no copy needed" : false }, fn);
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 

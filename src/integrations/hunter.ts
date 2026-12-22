@@ -37,7 +37,7 @@ export function hunterCreditsThisMonth(): number {
 }
 function recordCredits(credits: number) {
   run(
-    "INSERT INTO scraper_usage (month, provider, credits, calls) VALUES (?, 'hunter', ?, 1) ON CONFLICT(month, provider) DO UPDATE SET credits=credits+excluded.credits, calls=calls+1",
+    "INSERT INTO scraper_usage (month, provider, credits, calls) VALUES (?, 'hunter', ?, 1) ON CONFLICT(month, provider) DO UPDATE SET credits=scraper_usage.credits+excluded.credits, calls=scraper_usage.calls+1",
     [month(), credits],
   );
 }

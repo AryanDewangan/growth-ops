@@ -7,6 +7,11 @@ const html = htm.bind(h);
 async function api(path, opts = {}) {
   const res = await fetch(path, { method: opts.method || "GET", headers: { "content-type": "application/json" }, body: opts.body ? JSON.stringify(opts.body) : undefined });
   const data = await res.json().catch(() => ({}));
+  // Hosted app: the session ended (or the password changed), so show the sign-in screen again.
+  if (res.status === 401 && path !== "/api/login" && !api.signingOut) {
+    api.signingOut = true;
+    location.reload();
+  }
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
@@ -182,7 +187,7 @@ function StartRun({ onDone }) {
   const [urls, setUrls] = useState("");
   return html`<div class="row">
     <${Btn} onClick=${() => setOpen(true)}>Add websites…<//>
-    <${Btn} kind="primary" onClick=${async () => { const r = await api("/api/runs/discovery", { method: "POST" }); toast(r.joined ? `Scan #${r.runId} is already running` : `Scan #${r.runId} started. The app works for the next hour, then pauses until your next scan.`); go(`#/discovery/${r.runId}`); }} title="Scan the news for funded companies, then research, score, find a contact and draft an intro email for each one that qualifies">${I(ICON.discovery)} Scan for companies<//>
+    <${Btn} kind="primary" onClick=${async () => { const r = await api("/api/runs/discovery", { method: "POST" }); if (r.worker && !r.worker.started) toast(r.worker.detail, true); else toast(r.joined ? `Scan #${r.runId} is already running` : `Scan #${r.runId} started. The app works for the next hour, then pauses until your next scan.`); go(`#/discovery/${r.runId}`); }} title="Scan the news for funded companies, then research, score, find a contact and draft an intro email for each one that qualifies">${I(ICON.discovery)} Scan for companies<//>
     ${open && html`<${Modal} title="Research a list of companies" onClose=${() => setOpen(false)}>
       <p class="muted small">One website per line. Each goes through the same Stage 1 check (Series A–C, B2B software/SaaS); anything that fails is shown with the reason and can be promoted by hand.</p>
       <textarea rows="8" placeholder="acme.com\nhttps://example.io" value=${urls} onInput=${(e) => setUrls(e.target.value)}></textarea>
@@ -1602,4 +1607,38 @@ document.addEventListener("keydown", (e) => {
     t.click();
   }
 });
-render(html`<${App} />`, document.getElementById("app"));
+/** Hosted on Vercel: the app is behind LIVE_PASSWORD. Locally there is no sign-in. */
+function Login({ configured }) {
+  const [pw, setPw] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!pw.trim()) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await api("/api/login", { method: "POST", body: { password: pw.trim() } });
+      location.reload();
+    } catch (x) {
+      setErr(x.message);
+      setBusy(false);
+    }
+  };
+  return html`<main class="login-wrap"><form class="card login" onSubmit=${submit}>
+    <h1>Sprinto Growth Ops</h1>
+    ${configured
+      ? html`<p class="small muted">Enter the password to open the app.</p>
+        <label for="pw">Password</label>
+        <input id="pw" type="password" autocomplete="current-password" autofocus value=${pw} onInput=${(e) => setPw(e.target.value)} aria-invalid=${err ? "true" : "false"} aria-describedby=${err ? "pw-err" : undefined} />
+        ${err && html`<div id="pw-err" class="lint error" role="alert">${err}</div>`}
+        <button class="btn primary" type="submit" disabled=${busy} style="margin-top:12px">${busy ? "Signing in…" : "Sign in"}</button>`
+      : html`<div class="lint error" role="alert">The app isn't set up yet: add LIVE_PASSWORD in the Vercel project's environment variables, then redeploy.</div>`}
+  </form></main>`;
+}
+
+const mount = document.getElementById("app");
+fetch("/api/session")
+  .then((r) => r.json())
+  .catch(() => ({ authed: true }))
+  .then((s) => render(s.needsLogin && !s.authed ? html`<${Login} configured=${s.configured} />` : html`<${App} />`, mount));

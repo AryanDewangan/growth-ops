@@ -1,8 +1,10 @@
 import { liveView } from "./live.ts";
 import { enforceWorkWindow, isWorking, workWindow } from "./workWindow.ts";
 import { ALL_MAIL_TO } from "./guardrails.ts";
+import { startGithubWorker } from "./integrations/github.ts";
 // HTTP API + dashboard. Binds to localhost only.
 import http from "node:http";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import "./app.ts";
@@ -201,10 +203,16 @@ route("GET", "/api/runs/:id", (req) => {
   return { ...r, summary: parseJSON(r.summary, null), input: parseJSON(r.input, null), candidates, tasks, logs };
 });
 route("GET", "/api/work-window", () => workWindow());
-route("POST", "/api/runs/discovery", () => {
+route("POST", "/api/runs/discovery", async () => {
   const before = get<{ id: number }>("SELECT MAX(id) id FROM runs")?.id ?? 0;
   const runId = startDiscoveryRun("manual");
-  return { runId, joined: runId <= before };
+  // Hosted: the agents run on GitHub Actions for the work window. Laptop: this process runs them.
+  let worker: { started: boolean; detail: string } | null = null;
+  if (process.env.VERCEL) {
+    worker = await startGithubWorker();
+    log("orchestrator", worker.detail, { runId, level: worker.started ? "info" : "error" });
+  }
+  return { runId, joined: runId <= before, worker };
 });
 route("POST", "/api/runs/manual", (req) => {
   const urls: string[] = String(req.body?.urls || "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
@@ -497,7 +505,7 @@ route("GET", "/api/agents", () => {
   const stats = all<any>("SELECT agent, status, COUNT(*) n FROM tasks GROUP BY agent, status");
   const tasks = all<any>("SELECT t.id, t.agent, t.status, t.attempts, t.error, t.created_at, t.finished_at, t.company_id, c.name company_name FROM tasks t LEFT JOIN companies c ON c.id=t.company_id ORDER BY t.id DESC LIMIT 150");
   const logs = all<any>("SELECT l.*, c.name company_name FROM agent_log l LEFT JOIN companies c ON c.id=l.company_id WHERE level!='debug' ORDER BY l.id DESC LIMIT 200").map((l) => ({ ...l, data: parseJSON(l.data, null) }));
-  const usage = get<any>("SELECT COUNT(*) calls, SUM(json_extract(data,'$.input')) input, SUM(json_extract(data,'$.output')) output, SUM(json_extract(data,'$.web_searches')) searches FROM agent_log WHERE message='groq usage'");
+  const usage = get<any>("SELECT COUNT(*) calls, SUM(jnum(data,'$.input')) input, SUM(jnum(data,'$.output')) output, SUM(jnum(data,'$.web_searches')) searches FROM agent_log WHERE message='groq usage'");
   const stuck = all<any>("SELECT * FROM actions WHERE status='pending'");
   return { agents: AGENTS, stats, tasks, logs, usage, stuck, failureTable: FAILURE_TABLE };
 });
@@ -653,10 +661,57 @@ function send(res: http.ServerResponse, status: number, body: any) {
   res.end(JSON.stringify(body));
 }
 
-const server = http.createServer(async (rq, res) => {
+// ---------- password (hosted on Vercel) ----------
+// On Vercel the whole app sits behind LIVE_PASSWORD: the login sets an HttpOnly cookie holding
+// an HMAC of the password, so changing the password signs everyone out. The laptop app (bound to
+// localhost) needs no login.
+const ON_VERCEL = Boolean(process.env.VERCEL);
+const LIVE_PASSWORD = process.env.LIVE_PASSWORD || "";
+const sessionToken = () => createHmac("sha256", LIVE_PASSWORD).update("sgo-session-v1").digest("hex");
+function sameSecret(a: string, b: string) {
+  const x = createHash("sha256").update(a).digest(), y = createHash("sha256").update(b).digest();
+  return timingSafeEqual(x, y);
+}
+function authed(req: http.IncomingMessage) {
+  if (!ON_VERCEL) return true;
+  if (!LIVE_PASSWORD) return false;
+  const c = /(?:^|;\s*)sgo=([a-f0-9]{64})/.exec(req.headers.cookie || "");
+  return Boolean(c) && sameSecret(c![1], sessionToken());
+}
+const COOKIE = (v: string, maxAge: number) => `sgo=${v}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+
+/** The whole app: API routes, plus static files when running locally (Vercel serves public/ itself). */
+export async function handler(rq: http.IncomingMessage, res: http.ServerResponse) {
   const req = rq as Req;
   const url = new URL(req.url || "/", "http://localhost");
+  // Vercel routes /api/* to this one function and passes the original path along.
+  const forwarded = url.searchParams.get("__path");
+  if (forwarded) {
+    url.pathname = forwarded;
+    url.searchParams.delete("__path");
+  }
   if (!url.pathname.startsWith("/api/")) return serveStatic(res, url.pathname);
+  if (url.pathname === "/api/session") return send(res, 200, { authed: authed(req), needsLogin: ON_VERCEL, configured: !ON_VERCEL || Boolean(LIVE_PASSWORD) });
+  if (url.pathname === "/api/login" && req.method === "POST") {
+    if (!LIVE_PASSWORD) return send(res, 503, { error: "LIVE_PASSWORD isn't set on Vercel" });
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    let pw = "";
+    try {
+      pw = String(JSON.parse(Buffer.concat(chunks).toString() || "{}").password || "");
+    } catch {}
+    if (!sameSecret(pw, LIVE_PASSWORD)) {
+      await new Promise((r) => setTimeout(r, 600)); // slow down guessing
+      return send(res, 401, { error: "Wrong password" });
+    }
+    res.setHeader("set-cookie", COOKIE(sessionToken(), 60 * 60 * 24 * 30));
+    return send(res, 200, { ok: true });
+  }
+  if (url.pathname === "/api/logout") {
+    res.setHeader("set-cookie", COOKIE("", 0));
+    return send(res, 200, { ok: true });
+  }
+  if (!authed(req)) return send(res, 401, { error: LIVE_PASSWORD ? "Sign in first" : "LIVE_PASSWORD isn't set on Vercel" });
   const r = routes.find((x) => x.method === req.method && x.re.test(url.pathname));
   if (!r) return send(res, 404, { error: "no such route" });
   try {
@@ -680,14 +735,19 @@ const server = http.createServer(async (rq, res) => {
     if (!(e instanceof HttpError)) log("orchestrator", `API ${req.method} ${url.pathname} failed: ${e.message}`, { level: "warn" });
     send(res, status, { error: e.message });
   }
-});
+}
+export default handler;
 
 enforceWorkWindow();
-startSync();
-startWorker();
-startScheduler();
-server.listen(env.port, "127.0.0.1", () => {
-  console.log(`Sprinto Growth Ops running at http://localhost:${env.port}`);
-  const i = integrationStatus();
-  for (const [k, v] of Object.entries(i)) console.log(`  ${(v as any).configured ? "✓" : "·"} ${k}: ${(v as any).note}`);
-});
+if (!ON_VERCEL) {
+  // Laptop: the same process serves the dashboard and runs the agents (within the work window).
+  // On Vercel the agents run in GitHub Actions instead (src/worker.ts).
+  startSync();
+  startWorker();
+  startScheduler();
+  http.createServer(handler).listen(env.port, "127.0.0.1", () => {
+    console.log(`Sprinto Growth Ops running at http://localhost:${env.port}`);
+    const i = integrationStatus();
+    for (const [k, v] of Object.entries(i)) console.log(`  ${(v as any).configured ? "✓" : "·"} ${k}: ${(v as any).note}`);
+  });
+}

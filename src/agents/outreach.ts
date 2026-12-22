@@ -177,7 +177,7 @@ export function createDraft(d: { company_id: number; contact_id: number | null; 
   const cc = companyContext(d.company_id)!;
   const lint = lintEmail(d.subject, d.body, { companyName: cc.company.name, evidenceText: cc.evidence.map((e: any) => e.quote).join("\n") + "\n" + (d.meta?.allowedText || ""), prefs: d.prefs, kind: d.kind });
   // A newer draft of the same kind replaces older unsent ones.
-  run("UPDATE drafts SET status='superseded' WHERE company_id=? AND kind=? AND status='pending_approval' AND (thread_id IS ? OR ? IS NULL)", [d.company_id, d.kind, d.thread_id ?? null, d.thread_id ?? null]);
+  run("UPDATE drafts SET status='superseded' WHERE company_id=? AND kind=? AND status='pending_approval' AND (thread_id IS ? OR CAST(? AS INTEGER) IS NULL)", [d.company_id, d.kind, d.thread_id ?? null, d.thread_id ?? null]);
   return insert("drafts", {
     company_id: d.company_id, contact_id: d.contact_id, thread_id: d.thread_id ?? null, kind: d.kind,
     subject_original: d.subject, body_original: d.body, subject: d.subject, body: d.body, status: "pending_approval",

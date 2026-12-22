@@ -2,7 +2,7 @@
 // update and delete on the mirrored tables is captured by SQLite triggers into sync_outbox,
 // and this worker pushes those changes to Supabase (PostgREST) within a couple of seconds.
 // If Supabase is unreachable, changes wait in the outbox and go out when it's back.
-import { db, all, get, run } from "../db.ts";
+import { db, all, get, run, isPg } from "../db.ts";
 import { env } from "../config.ts";
 
 /** What gets copied, grouped the way the dashboard shows it. */
@@ -100,6 +100,7 @@ export function schemaSql(): string {
 
 /** Install (or remove) the change-capture triggers. Without Supabase nothing is captured. */
 export function installTriggers(on = supabaseConfigured()) {
+  if (isPg) return; // the app's own database is Supabase: nothing to copy
   for (const t of TABLES) {
     for (const ev of ["insert", "update", "delete"]) db.exec(`DROP TRIGGER IF EXISTS sync_${t}_${ev}`);
     if (!on) continue;
@@ -250,6 +251,7 @@ function schedule(ms: number) {
 
 /** Call once at startup. */
 export function startSync() {
+  if (isPg) return;
   installTriggers();
   if (!supabaseConfigured()) return;
   if (getState("backfilled_for") !== env.supabaseUrl) enqueueAll();

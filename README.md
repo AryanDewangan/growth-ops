@@ -26,6 +26,20 @@ Data lives in `data/growth-ops.db` (SQLite). Delete it to start fresh.
 
 Every AI step runs on Groq. Without a key the agents still run on transparent rules, but research is shallower and drafts come from templates. To turn it on, create a key at console.groq.com → API Keys and set `GROQ_API_KEY` in `.env`.
 
+## Hosted: Vercel + Supabase + GitHub Actions
+
+- **Vercel** serves the whole dashboard (every page, the Live page first) behind `LIVE_PASSWORD`.
+  `scripts/vercel-build.mjs` writes the static files and one Node function that runs `src/server.ts`.
+- **Supabase Postgres** is the one database (`DATABASE_URL`, schema `app`). The app's SQLite SQL is
+  translated in `src/sqlpg.ts`; without `DATABASE_URL` the app falls back to `data/growth-ops.db`.
+- **GitHub Actions** (`.github/workflows/agent-worker.yml`) runs the agents and scrapers. "Scan for
+  companies" opens a one-hour work window and starts the workflow; `src/worker.ts` works until the hour
+  ends. Outside that hour nothing runs and no tokens or credits are used.
+
+One-time setup: `DATABASE_URL` in `.env`, then `node --env-file=.env scripts/copy-to-supabase.ts`;
+Vercel env vars = your `.env` plus `LIVE_PASSWORD` and `GH_DISPATCH_TOKEN`; GitHub secret `APP_ENV` =
+the whole `.env` file.
+
 ## The agents
 
 | # | Agent | What it does |

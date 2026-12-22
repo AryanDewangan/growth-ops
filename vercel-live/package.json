@@ -1,7 +1,0 @@
-{
-  "name": "sprinto-growth-ops-live",
-  "private": true,
-  "type": "module",
-  "description": "Read-only Live page for Sprinto Growth Ops, hosted on Vercel. Reads the Supabase copy.",
-  "engines": { "node": ">=20" }
-}
