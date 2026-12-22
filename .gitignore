@@ -1,0 +1,16 @@
+# dependencies
+node_modules/
+
+# local database, backups and prospect data (never public)
+data/
+
+# secrets: keep only the example file
+.env
+.env.*
+!.env.example
+
+# Vercel CLI link files
+.vercel/
+
+# macOS
+.DS_Store
