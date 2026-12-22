@@ -2,7 +2,7 @@
 // counters, conversations, the agent's reading of each reply, the action log including silences,
 // meetings, and the disagreement score). One read, polled by the page every few seconds.
 import { all, get, parseJSON } from "./db.ts";
-import { ALL_MAIL_TO } from "./guardrails.ts";
+import { ALL_MAIL_TO, deliveryTarget } from "./guardrails.ts";
 import { formatIst } from "./scheduling-rules.ts";
 import { editRatio } from "./util/text.ts";
 
@@ -126,12 +126,12 @@ function actionLog() {
 }
 
 function meetings() {
-  return all<any>(`SELECT m.id, m.status, m.start_utc, m.end_utc, m.invite_sent, m.proposed_slots, m.updated_at, c.id company_id, c.name company_name, ct.full_name contact_name, ct.email contact_email
-    FROM meetings m JOIN companies c ON c.id=m.company_id LEFT JOIN contacts ct ON ct.id=m.contact_id WHERE ${NOT_TEST} ORDER BY COALESCE(m.start_utc, m.updated_at) DESC LIMIT 15`).map((m) => ({
+  return all<any>(`SELECT m.id, m.status, m.start_utc, m.end_utc, m.invite_sent, m.proposed_slots, m.updated_at, m.notes, c.id company_id, c.name company_name, c.origin company_origin, ct.full_name contact_name, ct.email contact_email
+    FROM meetings m JOIN companies c ON c.id=m.company_id LEFT JOIN contacts ct ON ct.id=m.contact_id ORDER BY CASE m.status WHEN 'booked' THEN 0 ELSE 1 END, COALESCE(m.start_utc, m.updated_at) DESC LIMIT 15`).map((m) => ({
     ...m, proposed_slots: undefined,
     whenIst: m.start_utc ? formatIst(m.start_utc) : null,
     offeredIst: m.start_utc ? [] : parseJSON<string[]>(m.proposed_slots, []).map((s) => formatIst(s)),
-    inviteSent: Boolean(m.invite_sent), deliveredTo: ALL_MAIL_TO,
+    inviteSent: Boolean(m.invite_sent), deliveredTo: m.contact_email ? deliveryTarget(m.contact_email).to : ALL_MAIL_TO, isTest: m.company_origin === "loop_test",
   }));
 }
 

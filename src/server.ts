@@ -12,6 +12,7 @@ import { AGENTS } from "./app.ts";
 import { all, get, run, update, insert, parseJSON, ROOT, releaseDb } from "./db.ts";
 import { env, getSettings, saveSettings, integrationStatus, activeCrm, activeCalendar } from "./config.ts";
 import { enqueue, startWorker, retryTask, log, runNow } from "./orchestrator.ts";
+import { syncBookedMeetings } from "./agents/bookingSync.ts";
 import { domainOf } from "./util/text.ts";
 import { existingCustomer, customerReason } from "./guardrails.ts";
 import { startScheduler, startDiscoveryRun, startManualRun } from "./scheduler.ts";
@@ -410,7 +411,10 @@ route("POST", "/api/inbox/fetch", async () => {
   const last = Number(get<{ value: string }>("SELECT value FROM settings WHERE key='inbox_fetch_at'")?.value || 0);
   if (Date.now() - last < 30000) return { configured: true, skipped: true, working: isWorking() };
   run("INSERT INTO settings (key, value) VALUES ('inbox_fetch_at', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [String(Date.now())]);
-  return { configured: true, working: isWorking(), ...(await fetchReplies()) };
+  const replies = await fetchReplies();
+  // Meetings booked through the HighLevel booking link show up here too.
+  const meetings = await syncBookedMeetings().catch((e) => (log("scheduling_agent", `Reading HighLevel bookings failed: ${e.message}`, { level: "warn" }), null));
+  return { configured: true, working: isWorking(), ...replies, meetings };
 });
 /** Paste a reply (or simulate one in local mode). It goes through the same pipeline as IMAP mail. */
 route("POST", "/api/inbox/reply", async (req) => {

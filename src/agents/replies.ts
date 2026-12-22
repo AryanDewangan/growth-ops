@@ -493,6 +493,9 @@ export async function fetchReplies() {
 }
 async function pollReplies(ctx: TaskCtx) {
   const r = await fetchReplies();
+  const { syncBookedMeetings } = await import("./bookingSync.ts");
+  const b = await syncBookedMeetings().catch((e) => (ctx.log(`Reading HighLevel bookings failed: ${e.message}`), null));
+  if (b?.booked || b?.cancelled) ctx.log(`HighLevel booking link: ${b.booked} booked, ${b.cancelled} cancelled`);
   if (r.fetched) ctx.log(`Downloaded ${r.fetched} messages, ${r.matched} replies matched to conversations, ${r.bounced} bounces`);
   return r;
 }

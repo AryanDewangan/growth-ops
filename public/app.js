@@ -538,10 +538,10 @@ function Live() {
       <${LivePanel} n="7" title="Meetings" sub="Who, when (IST), invite sent">
         ${!v.meetings.length && html`<${Empty}>No meetings yet. Booked 30-minute calls (weekdays, within the HighLevel calendar's 13:30–22:30 IST) appear here.<//>`}
         ${v.meetings.map((m) => html`<div class="mtg">
-          <div class="row" style="justify-content:space-between;gap:8px"><b>${m.company_name}</b><span class=${"badge " + (m.status === "booked" ? "ok" : "")}>${pretty(m.status)}</span></div>
+          <div class="row" style="justify-content:space-between;gap:8px"><b>${m.company_name}${m.isTest ? html` <span class="badge">Test</span>` : null}</b><span class=${"badge " + (m.status === "booked" ? "ok" : "")}>${pretty(m.status)}</span></div>
           <div class="small">${m.contact_name || "Unknown"} ${m.contact_email ? html`<span class="muted mono">(${m.contact_email})</span>` : ""}</div>
           <div class="small">${m.whenIst || (m.offeredIst.length ? `Offered: ${m.offeredIst.join(" · ")}` : "No time yet")}</div>
-          <div class="small ${m.inviteSent ? "" : "muted"}">${m.inviteSent ? `✓ Invite sent (to ${m.deliveredTo}, demo)` : "Invite not sent yet"}</div>
+          <div class="small ${m.inviteSent || /booking link/.test(m.notes || "") ? "" : "muted"}">${/booking link/.test(m.notes || "") ? "✓ Booked by the prospect on the HighLevel booking page" : m.inviteSent ? `✓ Invite sent (to ${m.deliveredTo})` : "Invite not sent yet"}</div>
         </div>`)}
       <//>
       <${LivePanel} n="8" title="Disagreement score" sub="How much the draft differs from your version">
@@ -1087,7 +1087,7 @@ function ReplyVerdict({ v }) {
 function useInboxFetch(reload) {
   useEffect(() => {
     let off = false;
-    const go = () => api("/api/inbox/fetch", { method: "POST" }).then((r) => { if (!off && r.matched) reload(); }).catch(() => {});
+    const go = () => api("/api/inbox/fetch", { method: "POST" }).then((r) => { if (!off && (r.matched || r.meetings?.booked || r.meetings?.cancelled)) reload(); }).catch(() => {});
     go();
     const t = setInterval(go, 30000);
     return () => { off = true; clearInterval(t); };
@@ -1245,6 +1245,7 @@ function Inbox() {
 function Meetings() {
   const [meetings, reloadM] = useData("/api/meetings", [], 8000);
   const [cal, reloadC] = useData("/api/calendar", [], 8000);
+  useInboxFetch(reloadM); // also picks up meetings booked on the HighLevel booking page
   const [busy, setBusy] = useState({ date: "", from: "10:00", to: "11:00", title: "Busy" });
   const [check, setCheck] = useState({ date: "", time: "11:00", result: null });
   const toUtc = (date, t) => new Date(`${date}T${t}:00+05:30`).toISOString();
