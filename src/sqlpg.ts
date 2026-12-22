@@ -38,6 +38,11 @@ function mapOutsideQuotes(sql: string, fn: (ch: string, i: number) => string | n
   return out;
 }
 
+/** Apply `fn` to the parts of the SQL outside quotes and comments. */
+function mapUnquoted(sql: string, fn: (part: string) => string): string {
+  return sql.split(/('(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*)/).map((part, i) => (i % 2 ? part : fn(part))).join("");
+}
+
 /** Rewrite one SQLite statement for Postgres and turn its parameters into $1..$n. */
 export function toPg(sql: string, params: any[] | Record<string, any> | undefined): { text: string; values: any[] } {
   let s = sql.trim().replace(/;\s*$/, "");
@@ -59,6 +64,8 @@ export function toPg(sql: string, params: any[] | Record<string, any> | undefine
     s = mapOutsideQuotes(s, (ch) => (ch === "?" ? `$${++n}` : null));
     values.push(...list);
   }
+  // Postgres folds unquoted names to lower case; the app's camelCase aliases (withEmail) must keep theirs.
+  s = mapUnquoted(s, (part) => part.replace(/\b([a-z][a-z0-9_]*[A-Z][A-Za-z0-9_]*)\b/g, '"$1"'));
   s = s
     .replace(/\bBEGIN IMMEDIATE\b/gi, "BEGIN")
     .replace(/\bIS NOT (\$\d+)/g, "IS DISTINCT FROM $1")
@@ -134,6 +141,15 @@ CREATE OR REPLACE FUNCTION jnum(doc text, p text) RETURNS double precision
 LANGUAGE plpgsql IMMUTABLE AS $f$ BEGIN RETURN (doc::jsonb #>> sqlite_json_path(p))::double precision; EXCEPTION WHEN others THEN RETURN NULL; END $f$;
 CREATE OR REPLACE FUNCTION jbool(doc text, p text) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE AS $f$ DECLARE v text; BEGIN v := doc::jsonb #>> sqlite_json_path(p); RETURN coalesce(v NOT IN ('false', '0', '', 'null'), false); EXCEPTION WHEN others THEN RETURN false; END $f$;
+-- SQLite counts true comparisons with SUM(x='y'); give Postgres the same for booleans.
+CREATE OR REPLACE FUNCTION sqlite_bool_add(acc bigint, v boolean) RETURNS bigint
+LANGUAGE sql IMMUTABLE AS $f$ SELECT acc + CASE WHEN v THEN 1 ELSE 0 END $f$;
+DO $f$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                 WHERE p.proname = 'sum' AND n.nspname = current_schema() AND p.prokind = 'a') THEN
+    CREATE AGGREGATE sum(boolean) (SFUNC = sqlite_bool_add, STYPE = bigint, INITCOND = '0');
+  END IF;
+END $f$;
 CREATE OR REPLACE FUNCTION round(v double precision, d integer) RETURNS double precision
 LANGUAGE sql IMMUTABLE AS $f$ SELECT round(v::numeric, d)::double precision $f$;
 CREATE OR REPLACE FUNCTION round(v double precision, d bigint) RETURNS double precision
