@@ -1222,9 +1222,11 @@ function Inbox() {
         ${(threads || []).map((x) => {
           const lastIn = [...x.messages].reverse().find((m) => m.direction === "in");
           const needs = x.messages.some((m) => m.needs_human && !m.handled);
+          // This conversation's own reply tag (never the company status, which test conversations share).
+          const tag = lastIn ? lastIn.analysis?.human_verdict || verdictFor(lastIn.intent, lastIn.needs_human, lastIn.analysis?.verdict) : null;
           return html`<div tabindex="0" class=${"item click " + (t?.id === x.id ? "sel" : "")} onClick=${() => setSel(x.id)}>
-            <div class="row" style="justify-content:space-between"><b>${x.company_name}${x.company_origin === "loop_test" ? html` <span class="badge">Test</span>` : null}</b>${needs ? html`<span class="badge bad">needs you</span>` : html`<${Status} s=${x.company_status} />`}</div>
-            <div class="small">${x.subject}</div><div class="small muted">${lastIn ? (lastIn.intent ? `${VERDICTS[lastIn.analysis?.human_verdict || verdictFor(lastIn.intent, lastIn.needs_human, lastIn.analysis?.verdict)]?.[0] || ""} · ` : "new reply · ") : ""}${ago(x.last_at)}</div></div>`;
+            <div class="row" style="justify-content:space-between"><b>${x.company_name}${x.company_origin === "loop_test" ? html` <span class="badge">Test</span>` : null}</b><span>${tag ? html`<${ReplyVerdict} v=${tag} />` : lastIn ? html`<span class="badge info">New reply · not read yet</span>` : html`<span class="badge">Awaiting reply</span>`}${needs ? html` <span class="badge bad">needs you</span>` : null}</span></div>
+            <div class="small">${x.subject}</div><div class="small muted">${x.messages.length} email${x.messages.length === 1 ? "" : "s"} · ${ago(x.last_at)}</div></div>`;
         })}
         ${threads && !threads.length && html`<${Empty}>No conversations yet. Threads appear once an email is sent.<//>`}
       </div></div>
