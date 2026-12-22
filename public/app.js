@@ -413,6 +413,71 @@ function LiveDraft({ d, open, onToggle, onDone }) {
   </div>`;
 }
 
+/** Your call on a reply the agent routed to you. Same three choices everywhere it appears. */
+function ReviewButtons({ id, reload }) {
+  const act = async (action, msg, note) => { await api(`/api/messages/${id}/resolve`, { method: "POST", body: note ? { action, note } : { action } }); toast(msg); reload(); };
+  return html`<div class="review-btns" role="group" aria-label="Your call on this reply">
+    <${Btn} sm kind="primary" onClick=${() => act("propose_slots", "Marked interested; times drafted for your approval")}>Interested → offer times<//>
+    <${Btn} sm onClick=${() => act("mark_rejected", "Marked not interested; no more emails to them")}>Not interested<//>
+    <${Btn} sm onClick=${() => act("resume", "Marked as handled by you", "Handling personally")}>I'll handle it<//>
+  </div>`;
+}
+
+/** The inbox inside the Live page: one row per conversation; open one to read the whole thread. */
+function LiveInbox({ threads, reload }) {
+  const [open, setOpen] = useState(null);
+  if (!threads.length) return html`<${Empty}>No emails yet. Sent emails and replies appear here the moment they happen.<//>`;
+  return html`<div class="conv-list">${threads.map((t) => {
+    const last = t.messages[t.messages.length - 1];
+    const lastIn = [...t.messages].reverse().find((m) => m.direction === "in");
+    const waiting = t.messages.some((m) => m.direction === "in" && m.verdict === "needs_human" && !m.handled);
+    const isOpen = open === t.id;
+    return html`<div class=${"conv " + (isOpen ? "open" : "")}>
+      <button type="button" class="conv-row" aria-expanded=${isOpen} onClick=${() => setOpen(isOpen ? null : t.id)}>
+        <span class="row" style="justify-content:space-between;gap:8px">
+          <b>${t.company_name}</b>
+          <span>${lastIn ? (lastIn.read ? html`<${ReplyVerdict} v=${lastIn.verdict} />` : html`<span class="badge info">New reply · not read yet</span>`) : html`<span class="badge">Awaiting reply</span>`}</span>
+        </span>
+        <span class="small">${t.subject}</span>
+        <span class="small muted conv-body">${last.direction === "in" ? "← " : "→ "}${last.body}</span>
+        <span class="small muted">${t.messages.length} email${t.messages.length === 1 ? "" : "s"} · ${ago(last.at)}${waiting ? " · waiting for your review" : ""}</span>
+      </button>
+      ${isOpen && html`<div class="conv-thread">
+        ${t.messages.map((m) => html`<div class=${"msg " + m.direction}>
+          <div class="head"><span>${m.direction === "out" ? `To ${m.to_addr}` : `From ${m.from_addr}`}</span><span>${fmt(m.at)}${m.delivery === "local" ? " · local outbox" : ""}</span></div>
+          <div class="body">${m.body}</div>
+          ${m.direction === "in" && html`<div class="row small" style="gap:6px;margin-top:6px">${m.read ? html`<${ReplyVerdict} v=${m.verdict} />${m.byYou ? html` <span class="badge">your call</span>` : null} <span class="muted">${pretty(m.intent || "")}</span>` : html`<span class="muted">Not read yet. The agent reads replies while it is working.</span>`}${m.handled_note ? html`<span class="muted">· ${m.handled_note}</span>` : null}</div>`}
+          ${m.direction === "in" && m.verdict === "needs_human" && !m.handled && html`<${ReviewButtons} id=${m.id} reload=${reload} />`}
+        </div>`)}
+        <a class="small" href=${`#/inbox`}>Open in Inbox →</a>
+      </div>`}
+    </div>`;
+  })}</div>`;
+}
+
+const READING_TABS = [["all", "All"], ["interested", "Interested"], ["not_interested", "Not interested"], ["needs_human", "Needs human review"], ["no_reply", "Auto-reply"]];
+/** Agent's reading, with the tags as filters. */
+function LiveReadings({ readings, counts, reload }) {
+  const [tab, setTab] = useState("all");
+  const tagged = readings.map((r) => ({ ...r, v: verdictFor(r.label, r.needsHuman, r.verdict) }));
+  const shown = tab === "all" ? tagged : tagged.filter((r) => r.v === tab);
+  const total = (counts.interested || 0) + (counts.not_interested || 0) + (counts.needs_human || 0) + (counts.no_reply || 0);
+  return html`
+    <div class="chips reading-tabs" role="tablist" aria-label="Filter replies by tag">
+      ${READING_TABS.filter(([k]) => k !== "no_reply" || counts.no_reply).map(([k, l]) => html`<button type="button" role="tab" aria-selected=${tab === k} class=${"chip " + (tab === k ? "on" : "")} onClick=${() => setTab(k)}>${l} <b>${k === "all" ? total : counts[k] || 0}</b></button>`)}
+    </div>
+    ${counts.unread ? html`<div class="small muted" style="margin-bottom:6px">${counts.unread} new repl${counts.unread === 1 ? "y" : "ies"} not read yet: the agent reads them while it is working.</div>` : null}
+    ${!readings.length && html`<${Empty}>No replies read yet. Each reply will show its tag, the agent's reason, and the words it based that on.<//>`}
+    ${readings.length && !shown.length ? html`<${Empty}>No replies with this tag.<//>` : null}
+    ${shown.map((r) => html`<div class="reading">
+      <div class="row" style="justify-content:space-between;gap:8px"><span><${ReplyVerdict} v=${r.v} />${r.byYou ? html` <span class="badge">your call</span>` : null} <span class="badge">${pretty(r.label)}</span> <b class="small">${r.company_name}</b></span><span class="small muted">${r.confidence} confidence · ${r.by}</span></div>
+      <blockquote>“${r.quote || r.body}”</blockquote>
+      <div class="small"><b>Why:</b> ${r.reason}</div>
+      <div class="small muted"><b>Did:</b> ${r.needsHuman && !r.handled ? "Waiting for your review" : r.action}</div>
+      ${r.v === "needs_human" && !r.handled ? html`<${ReviewButtons} id=${r.id} reload=${reload} />` : null}
+    </div>`)}`;
+}
+
 function Live() {
   const [v, reload] = useData("/api/live", [], 4000);
   useInboxFetch(reload);
@@ -453,23 +518,11 @@ function Live() {
         </div>
         <div class="small muted" style="margin-top:8px">${c.awaitingReview} draft${c.awaitingReview === 1 ? "" : "s"} waiting for your review</div>
       <//>
-      <${LivePanel} n="4" title="Conversations" sub="Every email, updating live">
-        ${!v.conversations.length && html`<${Empty}>No emails yet. Sent emails and replies appear here the moment they happen.<//>`}
-        <div class="conv-list">${v.conversations.map((m) => html`<div class="conv">
-          <div class="row" style="justify-content:space-between;gap:8px"><span class="small"><span class=${"badge " + (m.direction === "in" ? "ok" : "info")}>${m.direction === "in" ? "← reply" : "→ sent"}</span> <a href=${`#/company/${m.company_id}`}><b>${m.company_name}</b></a></span><span class="small muted">${ago(m.at)}</span></div>
-          <div class="small"><b>${m.subject}</b></div>
-          <div class="small muted conv-body">${m.body}</div>
-          <div class="small muted">${m.direction === "in" ? `from ${m.from_addr}` : `to ${m.to_addr}`}${m.intent ? ` · ${pretty(m.intent)}` : ""}</div>
-        </div>`)}</div>
+      <${LivePanel} n="4" title="Conversations" sub="Your inbox: every email and reply, updating live">
+        <${LiveInbox} threads=${v.conversations} reload=${reload} />
       <//>
-      <${LivePanel} n="5" title="Agent's reading" sub="The label, the reason, the exact words">
-        ${!v.readings.length && html`<${Empty}>No replies read yet. Each reply will show the agent's label, why, and the words it based that on.<//>`}
-        ${v.readings.map((r) => html`<div class="reading">
-          <div class="row" style="justify-content:space-between;gap:8px"><span><${ReplyVerdict} v=${verdictFor(r.label, r.needsHuman, r.verdict)} /> <span class="badge">${pretty(r.label)}</span> <b class="small">${r.company_name}</b></span><span class="small muted">${r.confidence} confidence · ${r.by}</span></div>
-          <blockquote>“${r.quote || r.body}”</blockquote>
-          <div class="small"><b>Why:</b> ${r.reason}</div>
-          <div class="small muted"><b>Did:</b> ${r.needsHuman ? "Waiting for you" : r.action}</div>
-        </div>`)}
+      <${LivePanel} n="5" title="Agent's reading" sub="Each reply tagged interested, not interested or needs human review, with the reason and the exact words">
+        <${LiveReadings} readings=${v.readings} counts=${v.readingCounts || {}} reload=${reload} />
       <//>
       <${LivePanel} n="6" title="Action log" sub="Including when it chose to stay silent">
         <div class="alog">${v.actions.map((l) => html`<div class=${"alog-row " + (l.silent ? "silent" : "") + (l.level === "error" ? " err" : l.level === "warn" ? " warn" : "")}>
@@ -1011,7 +1064,7 @@ function Company({ id }) {
 }
 
 /** The three-way reading of a reply (plus auto-replies). Older readings without one are mapped the same way. */
-const VERDICTS = { interested: ["Interested", "ok"], not_interested: ["Not interested", "bad"], needs_human: ["Needs you", "warn"], no_reply: ["Auto-reply", "info"] };
+const VERDICTS = { interested: ["Interested", "ok"], not_interested: ["Not interested", "bad"], needs_human: ["Needs human review", "warn"], no_reply: ["Auto-reply", "info"] };
 function verdictFor(intent, needsHuman, stored) {
   if (stored) return stored;
   if (!intent) return null;
@@ -1041,7 +1094,7 @@ function Message({ m }) {
   return html`<div>
     <div class=${"msg " + m.direction}><div class="head"><span>${m.direction === "out" ? `To ${m.to_addr}` : `From ${m.from_addr}`} · ${m.subject}</span><span>${fmt(m.at)}${m.delivery === "local" ? " · local outbox" : ""}</span></div>${m.body}</div>
     ${!a && m.direction === "in" && html`<div class="analysis small muted">Not read yet. The reply agent reads new replies while it is working (the hour after Scan for companies).</div>`}
-    ${a && html`<div class="analysis"><${ReplyVerdict} v=${verdictFor(a.intent, m.needs_human, a.verdict)} /> <b>Agent read this as: ${a.intent.replace(/_/g, " ")}</b> <span class="badge">${a.confidence}</span> <span class="badge">${a.by}</span>${m.needs_human && !m.handled ? html` <span class="badge bad">needs you</span>` : null}
+    ${a && html`<div class="analysis"><${ReplyVerdict} v=${a.human_verdict || verdictFor(a.intent, m.needs_human, a.verdict)} />${a.human_verdict ? html` <span class="badge">your call</span>` : null} <b>Agent read this as: ${a.intent.replace(/_/g, " ")}</b> <span class="badge">${a.confidence}</span> <span class="badge">${a.by}</span>${m.needs_human && !m.handled ? html` <span class="badge bad">needs you</span>` : null}
       <div>${a.summary}</div>
       <div class="small"><b>Recommended:</b> ${a.recommended_action}</div>
       ${a.questions?.length ? html`<div class="small">${a.questions.map((q) => html`<div>Q: ${q.question} — ${q.answerable_from_kb ? html`<span class="badge ok">answerable</span>` : html`<span class="badge bad">not in verified facts</span>`}</div>`)}</div>` : null}
@@ -1166,19 +1219,14 @@ function Inbox() {
           const needs = x.messages.some((m) => m.needs_human && !m.handled);
           return html`<div tabindex="0" class=${"item click " + (t?.id === x.id ? "sel" : "")} onClick=${() => setSel(x.id)}>
             <div class="row" style="justify-content:space-between"><b>${x.company_name}</b>${needs ? html`<span class="badge bad">needs you</span>` : html`<${Status} s=${x.company_status} />`}</div>
-            <div class="small">${x.subject}</div><div class="small muted">${lastIn ? (lastIn.intent ? `${VERDICTS[verdictFor(lastIn.intent, lastIn.needs_human, lastIn.analysis?.verdict)]?.[0] || ""} · ` : "new reply · ") : ""}${ago(x.last_at)}</div></div>`;
+            <div class="small">${x.subject}</div><div class="small muted">${lastIn ? (lastIn.intent ? `${VERDICTS[lastIn.analysis?.human_verdict || verdictFor(lastIn.intent, lastIn.needs_human, lastIn.analysis?.verdict)]?.[0] || ""} · ` : "new reply · ") : ""}${ago(x.last_at)}</div></div>`;
         })}
         ${threads && !threads.length && html`<${Empty}>No conversations yet. Threads appear once an email is sent.<//>`}
       </div></div>
       <div>${t ? html`<div class="card">
         <div class="card-head"><h2>${t.company_name} · ${t.contact_name || ""}</h2><a class="small" href=${`#/company/${t.company_id}`}>Company →</a></div>
         ${t.messages.map((m) => html`<${Message} m=${m} />`)}
-        ${pending.map((m) => html`<div class="card" style="margin:8px 0"><b>Your call on this reply</b>
-          <div class="row" style="margin-top:8px">
-            <${Btn} sm kind="primary" onClick=${async () => { await api(`/api/messages/${m.id}/resolve`, { method: "POST", body: { action: "propose_slots" } }); toast("Marked interested; slots drafted"); reload(); }}>Interested → offer slots<//>
-            <${Btn} sm onClick=${async () => { await api(`/api/messages/${m.id}/resolve`, { method: "POST", body: { action: "mark_rejected" } }); toast("Marked rejected"); reload(); }}>Not interested<//>
-            <${Btn} sm onClick=${async () => { await api(`/api/messages/${m.id}/resolve`, { method: "POST", body: { action: "resume", note: "Handling personally" } }); toast("Marked handled"); reload(); }}>I'll handle it<//>
-          </div></div>`)}
+        ${pending.map((m) => html`<div class="card" style="margin:8px 0"><b>Your call on this reply</b><${ReviewButtons} id=${m.id} reload=${reload} /></div>`)}
         <div style="margin-top:12px"><label>Add a reply from the prospect (paste it, or simulate one when no IMAP inbox is connected)</label>
           <textarea rows="3" value=${reply} onInput=${(e) => setReply(e.target.value)} placeholder="e.g. Sounds interesting — can we talk next week?"></textarea>
           <div class="row" style="margin-top:6px;justify-content:flex-end"><${Btn} sm onClick=${async () => { if (!reply.trim()) return; await api("/api/inbox/reply", { method: "POST", body: { threadId: t.id, body: reply } }); setReply(""); toast("Reply received; agent is reading it"); setTimeout(reload, 1500); }}>Add reply<//></div></div>

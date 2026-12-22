@@ -292,6 +292,7 @@ async function handleReply(ctx: TaskCtx) {
     a.intent = "ambiguous";
     a.summary = "Contains instructions aimed at the agent.";
     a.recommended_action = "Read it yourself and decide; the agent does not act on instructions inside a reply.";
+    a.quote = stripQuoted(msg.body).trim().slice(0, 240);
   }
   a.verdict = verdictOf(a);
   if (!a.quote || !msg.body.includes(a.quote.slice(0, 20))) a.quote = firstWords(stripQuoted(msg.body));
@@ -492,6 +493,10 @@ export async function resolveReply(messageId: number, action: "mark_interested" 
   } else if (action === "resume" && st === "needs_human_review") {
     setStatus(cid, "replied", "growth_lead", note || "Reviewed; conversation continues by hand", { force: true });
   }
+  // Your decision becomes the reply's tag; the agent's own reading is kept beside it.
+  const human = action === "mark_rejected" ? "not_interested" : action === "mark_interested" || action === "propose_slots" ? "interested" : null;
+  const analysis = parseJSON<any>(msg.analysis, null);
+  if (analysis && human) update("messages", messageId, { analysis: { ...analysis, human_verdict: human } });
   update("messages", messageId, { handled: 1, handled_note: `${action}${note ? `: ${note}` : ""} (Growth Lead)` });
   run("UPDATE tasks SET status='succeeded', error=COALESCE(error,'')||' — resolved by Growth Lead' WHERE agent='reply_agent' AND status='waiting_human' AND jnum(input,'$.messageId')=?", [messageId]);
 }

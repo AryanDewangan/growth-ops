@@ -33,8 +33,13 @@ test("live view has all 8 panels with real records", () => {
   assert.equal(v.review.length, 1);
   assert.equal(v.review[0].changedPct, 20); // 1 of 5 words changed
   assert.deepEqual([v.counters.emailsSent, v.counters.replies, v.counters.meetingsBooked, v.counters.medianReplyHours], [1, 1, 1, 3]);
-  assert.equal(v.conversations.length, 2);
+  // Conversations is the inbox: one entry per thread, holding both emails, the reply tagged.
+  assert.equal(v.conversations.length, 1);
+  assert.deepEqual(v.conversations[0].messages.map((m: any) => m.direction), ["out", "in"]);
+  assert.equal(v.conversations[0].messages[1].verdict, "interested");
   assert.equal(v.readings[0].label, "interested");
+  assert.equal(v.readings[0].verdict, "interested");
+  assert.equal(v.readingCounts.interested, 1);
   assert.equal(v.readings[0].quote, "let's talk next week");
   assert.equal(v.actions.filter((a: any) => a.silent).length, 1);
   assert.match(v.meetings[0].whenIst, /11:00/);

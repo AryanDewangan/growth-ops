@@ -63,22 +63,42 @@ function counters() {
   return { emailsSent: out, replies: inn, replyRate: out ? Math.round((inn / out) * 100) : null, meetingsBooked: booked, medianReplyHours: median(hours), repliesTimed: hours.length, awaitingReview: awaiting };
 }
 
+/** The inbox on the Live page: every conversation, newest activity first, with its whole thread. */
 function conversations() {
-  return all<any>(`SELECT m.id, m.thread_id, m.direction, m.from_addr, m.to_addr, m.subject, substr(m.body,1,600) body, m.at, m.delivery, m.intent, m.needs_human, m.handled,
-      c.id company_id, c.name company_name, t.state thread_state, t.followups_sent
-    FROM messages m JOIN threads t ON t.id=m.thread_id JOIN companies c ON c.id=t.company_id WHERE ${NOT_TEST} ORDER BY m.id DESC LIMIT 30`);
+  const threads = all<any>(`SELECT t.id, t.subject, t.state, t.followups_sent, c.id company_id, c.name company_name, c.status company_status,
+      ct.full_name contact_name, ct.email contact_email, (SELECT MAX(m.id) FROM messages m WHERE m.thread_id=t.id) last_id
+    FROM threads t JOIN companies c ON c.id=t.company_id LEFT JOIN contacts ct ON ct.id=t.contact_id
+    WHERE ${NOT_TEST} AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=t.id) ORDER BY last_id DESC LIMIT 25`);
+  return threads.map((t) => ({
+    ...t,
+    messages: all<any>(`SELECT id, direction, from_addr, to_addr, subject, substr(body,1,2000) body, at, delivery, intent, needs_human, handled, handled_note, analysis
+      FROM messages WHERE thread_id=? ORDER BY id`, [t.id]).map((m) => {
+      const a = parseJSON<any>(m.analysis, null);
+      return { ...m, analysis: undefined, verdict: a ? a.human_verdict || a.verdict || verdictOf(m.intent || a.intent, Boolean(m.needs_human)) : null, byYou: Boolean(a?.human_verdict), read: Boolean(a) };
+    }),
+  }));
+}
+
+/** Same mapping as the reply agent (src/agents/replies.ts verdictOf), for readings stored before verdicts existed. */
+function verdictOf(intent: string | null, needsHuman: boolean): string | null {
+  if (!intent) return null;
+  if (intent === "out_of_office") return "no_reply";
+  if (needsHuman) return "needs_human";
+  if (intent === "not_interested" || intent === "unsubscribe") return "not_interested";
+  if (["interested", "scheduling_answer", "product_question"].includes(intent)) return "interested";
+  return "needs_human";
 }
 
 function readings() {
   return all<any>(`SELECT m.id, m.analysis, m.intent, m.needs_human, m.handled, m.handled_note, m.at, m.from_addr, substr(m.body,1,400) body, c.id company_id, c.name company_name
     FROM messages m JOIN threads t ON t.id=m.thread_id JOIN companies c ON c.id=t.company_id
-    WHERE m.direction='in' AND m.analysis IS NOT NULL AND ${NOT_TEST} ORDER BY m.id DESC LIMIT 15`).map((m) => {
+    WHERE m.direction='in' AND m.analysis IS NOT NULL AND ${NOT_TEST} ORDER BY m.id DESC LIMIT 60`).map((m) => {
     const a = parseJSON<any>(m.analysis, {});
     return {
       id: m.id, company_id: m.company_id, company_name: m.company_name, from: m.from_addr, at: m.at,
       label: m.intent || a.intent, reason: a.why || a.summary, summary: a.summary, quote: a.quote || null, body: m.body,
       confidence: a.confidence, by: a.by, needsHuman: Boolean(m.needs_human), action: m.handled_note || a.recommended_action,
-      verdict: a.verdict || null,
+      verdict: a.human_verdict || a.verdict || verdictOf(m.intent || a.intent, Boolean(m.needs_human)), byYou: Boolean(a.human_verdict), handled: Boolean(m.handled),
     };
   });
 }
@@ -118,6 +138,17 @@ function disagreement() {
   };
 }
 
+/** How many replies carry each tag (all of them, not just the ones listed). */
+function readingCounts() {
+  const counts: Record<string, number> = { interested: 0, not_interested: 0, needs_human: 0, no_reply: 0, unread: 0 };
+  for (const m of all<any>(`SELECT m.intent, m.needs_human, m.analysis FROM messages m JOIN threads t ON t.id=m.thread_id JOIN companies c ON c.id=t.company_id WHERE m.direction='in' AND ${NOT_TEST}`)) {
+    const a = parseJSON<any>(m.analysis, null);
+    const v = a ? a.human_verdict || a.verdict || verdictOf(m.intent || a.intent, Boolean(m.needs_human)) : "unread";
+    counts[v] = (counts[v] || 0) + 1;
+  }
+  return counts;
+}
+
 export function liveView() {
   return {
     at: new Date().toISOString(),
@@ -127,6 +158,7 @@ export function liveView() {
     counters: counters(),
     conversations: conversations(),
     readings: readings(),
+    readingCounts: readingCounts(),
     actions: actionLog(),
     meetings: meetings(),
     disagreement: disagreement(),
