@@ -798,7 +798,7 @@ function Company({ id }) {
   const { company: c, primary } = d;
   const s2 = c.stage2;
   const s1 = d.candidate?.stage1 || c.stage1;
-  const act = async (action, extra = {}) => { await api(`/api/companies/${id}/decision`, { method: "POST", body: { action, ...extra } }); toast("Saved"); reload(); };
+  const act = async (action, extra = {}) => { const r = await api(`/api/companies/${id}/decision`, { method: "POST", body: { action, ...extra } }); const c = r?.search?.contact; toast(r?.search ? (c ? `Qualified. Point of contact: ${c.full_name}${c.email ? ` (${c.email})` : ", no email found"}` : "Qualified. No one matching the contact roles was found") : "Saved"); reload(); };
   return html`
     <div class="top">
       <div><div class="row"><h1>${c.name}</h1><${Status} s=${c.status} /></div>
@@ -845,7 +845,7 @@ function Company({ id }) {
         ${d.sources.map((x) => html`<div class="small"><span class="badge">${x.source}</span> <a href=${x.url} target="_blank" rel="noopener">${x.title || x.url}</a> <span class="muted">${x.published_at ? fmt(x.published_at) : ""}</span></div>`)}
       </div>
       <div class="card">
-        <div class="card-head"><h2>Point of contact</h2><div class="row"><${Btn} sm onClick=${async () => { await api(`/api/companies/${id}/find-contact`, { method: "POST" }); toast("Contact search queued"); }}>Search again<//><button class="btn sm" onClick=${() => setContactForm({ full_name: primary?.full_name || "", title: primary?.title || "", email: primary?.email || "", contactId: primary?.id })}>Edit</button></div></div>
+        <div class="card-head"><h2>Point of contact</h2><div class="row"><${Btn} sm onClick=${async () => { const r = await api(`/api/companies/${id}/find-contact`, { method: "POST" }); toast(r.contact ? `Point of contact: ${r.contact.full_name}${r.contact.email ? ` (${r.contact.email})` : ", no email found"}` : r.error || "No one matching the contact roles was found"); reload(); }}>Search again<//><button class="btn sm" onClick=${() => setContactForm({ full_name: primary?.full_name || "", title: primary?.title || "", email: primary?.email || "", contactId: primary?.id })}>Edit</button></div></div>
         ${primary ? html`<div class="kv">
           <span>Person</span><span><b>${primary.full_name}</b> · ${primary.title}</span>
           <span>Hierarchy match</span><span>${primary.role_label ? html`<span class="badge info">${primary.role_label}${primary.role_rank ? ` · priority ${primary.role_rank}/7` : ""}</span>` : "—"}</span>

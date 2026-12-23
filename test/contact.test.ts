@@ -12,7 +12,9 @@ process.env.DISABLE_CRON = "1";
 process.env.HUNTER_API_KEY = "test-key-not-real";
 const { insert, get } = await import("../src/db.ts");
 const { enqueue, drain } = await import("../src/orchestrator.ts");
-const { classifyTitle, onDomain } = await import("../src/agents/contact.ts");
+const { classifyTitle, onDomain, searchContactNow } = await import("../src/agents/contact.ts");
+const { enforceWorkWindow } = await import("../src/workWindow.ts");
+const { run } = await import("../src/db.ts");
 await import("../src/app.ts");
 process.on("exit", () => rmSync(DB, { force: true }));
 
@@ -91,4 +93,19 @@ test("no usable email for anyone on the role list: falls back to a senior leader
   assert.equal(ct.role_label, "Senior leader");
   assert.match(ct.rationale, /Skipped for lack of a usable email: Dan Ash \(CEO\)/);
   assert.ok(["contact_identified", "outreach_pending_approval"].includes(company.status), company.status);
+});
+
+test("Search again runs at once, even outside the hour after a Scan", async () => {
+  run("DELETE FROM settings WHERE key='work_window'");
+  enforceWorkWindow(true);
+  try {
+    PEOPLE["now.example"] = { executive: [person("Mo", "Diaz", "Chief Information Security Officer", "mo@now.example")], senior: [] };
+    const id = insert("companies", { name: "Now", domain: "now.example", website: "https://now.example", status: "contact_unavailable" });
+    const r = await searchContactNow(id, `contact:${id}:manual:test`);
+    assert.equal(r.ok, true, String(r.error));
+    assert.equal(r.contact.full_name, "Mo Diaz");
+    assert.equal(r.contact.email, "mo@now.example");
+  } finally {
+    enforceWorkWindow(false);
+  }
 });

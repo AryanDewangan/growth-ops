@@ -1,9 +1,9 @@
 // Agent 4 — Contact Discovery. Applies the POC hierarchy to people found on the company's
 // own site and in Hunter.io, then retrieves and verifies a professional email via Hunter.
 import { z } from "zod";
-import { get, insert, run, update, parseJSON } from "../db.ts";
+import { all, get, insert, run, update, parseJSON } from "../db.ts";
 import { getSettings } from "../config.ts";
-import { registerAgent, Permanent, type TaskCtx } from "../orchestrator.ts";
+import { registerAgent, Permanent, enqueue, runNow, type TaskCtx } from "../orchestrator.ts";
 import { setStatus } from "../status.ts";
 import { fetchPage, type Page } from "../util/http.ts";
 import { hunterEnabled, domainSearch, emailFinder, verifyEmail, type HunterPerson } from "../integrations/hunter.ts";
@@ -282,3 +282,22 @@ async function findContact(ctx: TaskCtx) {
 }
 
 registerAgent("contact_agent", findContact);
+
+/** A contact search the Growth Lead starts runs at once (not only in the hour after a Scan), then drafts the
+ *  intro for the contact it finds. The draft still waits for approval. */
+export async function searchContactNow(cid: number, key: string) {
+  const taskId = enqueue({ agent: "contact_agent", companyId: cid, key });
+  if (!taskId) return { ok: false, error: "A search for this company was just started" };
+  await runNow(taskId);
+  // If the GitHub worker picked it up first, wait for it to finish.
+  for (let i = 0; i < 120; i++) {
+    const t = get<any>("SELECT status FROM tasks WHERE id=?", [taskId]);
+    if (t?.status !== "running" && t?.status !== "queued") break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  const t = get<any>("SELECT status, error FROM tasks WHERE id=?", [taskId]);
+  for (const n of all<{ id: number }>("SELECT id FROM tasks WHERE company_id=? AND agent='outreach_agent' AND status='queued' AND id>?", [cid, taskId])) await runNow(n.id);
+  const ct = get<any>("SELECT full_name, title, email FROM contacts WHERE company_id=? AND is_primary=1 ORDER BY id DESC LIMIT 1", [cid]);
+  return { ok: t?.status === "succeeded", status: t?.status, error: t?.error || null, contact: ct || null };
+}
+

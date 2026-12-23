@@ -13,6 +13,7 @@ import { all, get, run, update, insert, parseJSON, ROOT, releaseDb } from "./db.
 import { env, getSettings, saveSettings, integrationStatus, activeCrm, activeCalendar } from "./config.ts";
 import { enqueue, startWorker, retryTask, log, runNow } from "./orchestrator.ts";
 import { syncBookedMeetings } from "./agents/bookingSync.ts";
+import { searchContactNow } from "./agents/contact.ts";
 import { domainOf } from "./util/text.ts";
 import { existingCustomer, customerReason } from "./guardrails.ts";
 import { startScheduler, startDiscoveryRun, startManualRun } from "./scheduler.ts";
@@ -139,7 +140,7 @@ route("POST", "/api/companies/:id/website", (req) => {
   return { domain, taskId };
 });
 route("POST", "/api/companies/:id/requalify", (req) => ({ taskId: enqueue({ agent: "qualification_agent", companyId: id(req), key: `qualify:${id(req)}:manual:${Date.now()}` }) }));
-route("POST", "/api/companies/:id/find-contact", (req) => ({ taskId: enqueue({ agent: "contact_agent", companyId: id(req), key: `contact:${id(req)}:manual:${Date.now()}` }) }));
+route("POST", "/api/companies/:id/find-contact", (req) => searchContactNow(id(req), `contact:${id(req)}:manual:${Date.now()}`));
 route("POST", "/api/companies/:id/redraft", (req) => {
   const c = companyContext(id(req));
   if (!c?.primary?.email) throw new HttpError(400, "No contact email yet");
@@ -155,7 +156,7 @@ route("POST", "/api/companies/:id/decision", async (req) => {
   if (action === "qualify") {
     setStatus(cid, "icp_qualified", "growth_lead", note || "Qualified by the Growth Lead after review", { force: true });
     update("companies", cid, { icp_decision: "icp_fit" });
-    enqueue({ agent: "contact_agent", companyId: cid, key: `contact:${cid}:human:${Date.now()}` });
+    return { ok: true, search: await searchContactNow(cid, `contact:${cid}:human:${Date.now()}`) };
   } else if (action === "not_fit") {
     setStatus(cid, "not_a_fit", "growth_lead", note || "Marked not a fit by the Growth Lead", { force: true });
     update("companies", cid, { icp_decision: "not_fit" });
