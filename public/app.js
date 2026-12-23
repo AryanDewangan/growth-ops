@@ -119,6 +119,8 @@ const ICON = {
   spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',
   send: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
 };
 
 // ---------------- layout ----------------
@@ -163,6 +165,20 @@ function WorkStatus() {
     : html`<span class="live-pill paused" title="Nothing runs and no tokens or credits are used until you click Scan for companies, which starts one hour of work. Anything you approve meanwhile waits for that hour."><span class="dot"></span>Paused · runs 1 hr after Scan</span>`;
 }
 
+/** Light (default) or dark; remembered in this browser. */
+function ThemeSwitch() {
+  const [dark, setDark] = useState(document.documentElement.dataset.theme === "dark");
+  const flip = () => {
+    const t = dark ? "light" : "dark";
+    document.documentElement.dataset.theme = t;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "dark" ? "#0a0a0c" : "#ebebf2");
+    try { localStorage.setItem("theme", t); } catch {}
+    setDark(!dark);
+  };
+  return html`<button type="button" class="theme-switch" role="switch" aria-checked=${dark} aria-label="Dark mode" title=${dark ? "Switch to light mode" : "Switch to dark mode"} onClick=${flip}>
+    <span class="knob">${I(dark ? ICON.moon : ICON.sun)}</span></button>`;
+}
+
 function TopBar({ overview, settings }) {
   const [q, setQ] = useState("");
   const o = overview || {};
@@ -175,6 +191,7 @@ function TopBar({ overview, settings }) {
     </form>
     <div class="grow"></div>
     <${WorkStatus} />
+    <${ThemeSwitch} />
     <a class="iconbtn" href="#/inbox" title=${o.escalations?.length ? `${o.escalations.length} replies need you` : "Inbox"} aria-label="Inbox">${I(ICON.chat)}${o.escalations?.length ? html`<span class="pip"></span>` : null}</a>
     <a class="iconbtn" href="#/today" title=${needs ? `${needs} items need you` : "Nothing needs you"} aria-label="Needs you">${I(ICON.bell)}${needs ? html`<span class="pip"></span>` : null}</a>
     <a class="avatar" href="#/settings" title="Settings"><i>${initials}</i><span>${name}<small>Growth Lead</small></span></a>

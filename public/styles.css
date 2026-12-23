@@ -1,7 +1,10 @@
 /* Sprinto Growth Ops: dark frame, icon rail, rounded light panel, violet data accent. */
 :root {
-  --frame: #0a0a0c;
-  --rail-ink: #b9b9c4;
+  --frame: #ebebf2;          /* light rail around the panel */
+  --rail-ink: #5d5d6c;
+  --rail-hover: #15151a;
+  --rail-rule: #d3d3de;
+  --frame-glow: rgba(124, 77, 234, .07);
   --bg: #f6f6f9;            /* inset surfaces inside the panel */
   --panel: #ffffff;
   --ink: #15151a;
@@ -31,14 +34,13 @@
   --ring: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent);
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1b1b21; --panel: #121216; --ink: #ededf2; --ink-2: #b7b7c3; --ink-3: #85858f; --line: #2a2a32; --line-2: #202027;
-    --dark: #2a2140; --dark-2: #382c55; --dark-ink-2: #b9aed4;
-    --accent: #9d7cf2; --accent-2: #c9a2fb; --accent-ink: #120c22; --accent-soft: #261d3d; --accent-text: #b79cf7;
-    --ok: #4cc38a; --ok-soft: #13291f; --warn: #f0b45a; --warn-soft: #2d2412; --bad: #ff7b6e; --bad-soft: #341a18;
-    --info: #b79cf7; --info-soft: #261d3d; --shadow: none; color-scheme: dark;
-  }
+:root[data-theme="dark"] {
+  --frame: #0a0a0c; --rail-ink: #b9b9c4; --rail-hover: #ffffff; --rail-rule: #3a3a44; --frame-glow: rgba(255, 255, 255, .07);
+  --bg: #1b1b21; --panel: #121216; --ink: #ededf2; --ink-2: #b7b7c3; --ink-3: #85858f; --line: #2a2a32; --line-2: #202027;
+  --dark: #2a2140; --dark-2: #382c55; --dark-ink-2: #b9aed4;
+  --accent: #9d7cf2; --accent-2: #c9a2fb; --accent-ink: #120c22; --accent-soft: #261d3d; --accent-text: #b79cf7;
+  --ok: #4cc38a; --ok-soft: #13291f; --warn: #f0b45a; --warn-soft: #2d2412; --bad: #ff7b6e; --bad-soft: #341a18;
+  --info: #b79cf7; --info-soft: #261d3d; --shadow: none; color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -54,20 +56,20 @@ p { margin: 0 0 8px; }
 .layout {
   display: grid; grid-template-columns: 92px 1fr; height: 100vh; padding: 16px 16px 16px 0;
   background:
-    radial-gradient(1200px 600px at 110% -10%, rgba(255,255,255,.07), transparent 60%),
-    radial-gradient(900px 500px at -10% 120%, rgba(255,255,255,.05), transparent 60%),
+    radial-gradient(1200px 600px at 110% -10%, var(--frame-glow), transparent 60%),
+    radial-gradient(900px 500px at -10% 120%, var(--frame-glow), transparent 60%),
     var(--frame);
 }
 .side { display: flex; flex-direction: column; align-items: center; padding: 10px 0 6px; gap: 6px; }
 .brand { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; margin-bottom: 28px; background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: #fff; font-weight: 800; font-size: 19px; letter-spacing: -0.04em; }
 .nav { display: flex; flex-direction: column; gap: 6px; width: 100%; flex: 1; }
 .nav .spacer { flex: 1; }
-.nav .rule { width: 26px; height: 2px; background: #3a3a44; border-radius: 2px; margin: 10px auto; }
+.nav .rule { width: 26px; height: 2px; background: var(--rail-rule); border-radius: 2px; margin: 10px auto; }
 .nav a {
   position: relative; height: 52px; margin-left: 14px; display: grid; place-items: center; color: var(--rail-ink);
   border-radius: 26px 0 0 26px; transition: color .15s;
 }
-.nav a:hover { color: #fff; text-decoration: none; }
+.nav a:hover { color: var(--rail-hover); text-decoration: none; }
 .nav a svg { width: 22px; height: 22px; }
 .nav a.on { background: var(--panel); color: var(--ink); }
 /* inverse corners so the active tab flows into the panel */
@@ -466,3 +468,12 @@ a, button, select, summary, [role="tab"] { -webkit-tap-highlight-color: transpar
 .review-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .reading-tabs { margin-bottom: 8px; flex-wrap: wrap; }
 .reading-tabs .chip b { margin-left: 4px; font-weight: 600; }
+
+/* ---------- light / dark switch ---------- */
+.theme-switch { position: relative; width: 56px; height: 30px; flex: none; padding: 0; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease); }
+.theme-switch:hover { border-color: var(--accent); }
+.theme-switch:focus-visible { outline: none; box-shadow: var(--ring); }
+.theme-switch .knob { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 99px; display: grid; place-items: center; background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: #fff; transition: transform var(--fast) var(--ease); }
+.theme-switch .knob svg { width: 14px; height: 14px; }
+:root[data-theme="dark"] .theme-switch .knob { transform: translateX(26px); }
+@media (prefers-reduced-motion: reduce) { .theme-switch, .theme-switch .knob { transition: none; } }
