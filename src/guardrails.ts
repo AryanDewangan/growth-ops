@@ -45,8 +45,14 @@ export function sendableWithoutContact(companyStatus: string | null | undefined)
 }
 
 export function deliveryTarget(to: string): { to: string; redirected: boolean; original: string } {
-  const t = to.trim().toLowerCase();
-  if (t && t !== ALL_MAIL_TO && isTestAddress(t)) return { to: t, redirected: false, original: to };
+  const t = String(to || "").trim().toLowerCase();
+  let test = false;
+  try {
+    test = Boolean(t) && t !== ALL_MAIL_TO && isTestAddress(t);
+  } catch {
+    test = false; // fail closed: if the check can't run, the email goes to ALL_MAIL_TO
+  }
+  if (test) return { to: t, redirected: false, original: to };
   const redirected = t !== ALL_MAIL_TO;
   return { to: ALL_MAIL_TO, redirected, original: to };
 }

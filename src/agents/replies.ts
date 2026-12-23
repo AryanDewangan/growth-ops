@@ -7,7 +7,7 @@ import { getSettings } from "../config.ts";
 import { registerAgent, enqueue, log, runNow, NeedsHuman, Permanent, type TaskCtx } from "../orchestrator.ts";
 import { setStatus, type Status } from "../status.ts";
 import { llmEnabled, structured } from "../llm.ts";
-import { suppress } from "../guardrails.ts";
+import { suppress, ALL_MAIL_TO } from "../guardrails.ts";
 import { stripQuoted, pollInbox, type IncomingEmail, type MailHeaders, threadIdFromAddresses } from "../integrations/mail.ts";
 import { businessDaysAfter } from "../util/text.ts";
 import { formatIst, fromIst } from "../scheduling-rules.ts";
@@ -450,6 +450,12 @@ export async function handleBounce(mail: IncomingEmail): Promise<{ matched: bool
     ? get(`SELECT m.*, t.company_id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.direction='out' AND m.message_id IN (${ids.map(() => "?").join(",")}) ORDER BY m.id DESC LIMIT 1`, ids)
     : null;
   const failed = failedRecipient(text);
+  // Prospects are never emailed directly, so a bounce can only be for the fixed inbox: that is not the
+  // prospect's fault and stops nobody.
+  if ((failed && failed.toLowerCase() === ALL_MAIL_TO) || (!failed && orig?.to_addr === ALL_MAIL_TO)) {
+    log("reply_agent", `A bounce came back for ${ALL_MAIL_TO}: check that inbox is accepting mail`, { level: "warn", companyId: orig?.company_id ?? null });
+    return { matched: true };
+  }
   if (!orig && failed) {
     orig = get("SELECT m.*, t.company_id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.direction='out' AND lower(m.to_addr)=lower(?) ORDER BY m.id DESC LIMIT 1", [failed]);
   }

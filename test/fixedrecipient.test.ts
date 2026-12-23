@@ -28,6 +28,7 @@ test("an approved intro email to the identified contact is physically sent only 
   const d = insert("drafts", { company_id: cid, contact_id: ctid, kind: "initial", subject: "SOC 2", body_original: "Hi Maya,\n\nQuick question.\n\nBest", body: "Hi Maya,\n\nQuick question.\n\nBest", status: "pending_approval" });
   await approveAndSend(d, {}, "growth_lead");
   const m = sent.at(-1);
+  assert.equal(get<any>("SELECT to_addr FROM messages WHERE draft_id=?", [d]).to_addr, ALL_MAIL_TO, "the app records where it really went");
   assert.equal(m.to, ALL_MAIL_TO);
   assert.ok(!JSON.stringify(m).includes("maya@acme.example") || /this would have gone to maya@acme\.example/.test(m.text), "the prospect's address only appears in the test note");
   assert.equal(m.cc, undefined);
@@ -47,4 +48,12 @@ test("a prospect's address can never become a test address", () => {
   insert("contacts", { company_id: loop, full_name: "Test inbox", first_name: "Test", email: "maya@acme.example", is_primary: 0 });
   assert.equal(isProspectAddress("Maya@Acme.example"), true);
   assert.equal(deliveryTarget("maya@acme.example").to, ALL_MAIL_TO);
+});
+
+test("a bounce from the fixed inbox doesn't stop the prospect", async () => {
+  const { handleBounce } = await import("../src/agents/replies.ts");
+  const out = get<any>("SELECT message_id FROM messages WHERE to_addr=? ORDER BY id DESC LIMIT 1", [ALL_MAIL_TO]);
+  const r = await handleBounce({ from: "mailer-daemon@smtp.test.example", to: "me@x.example", subject: "Undelivered", text: `Delivery to ${ALL_MAIL_TO} failed`, messageId: "<b1@x>", inReplyTo: out.message_id, references: [], date: new Date().toISOString() } as any);
+  assert.equal(r.aborted, undefined);
+  assert.notEqual(get<any>("SELECT status FROM companies WHERE id=?", [cid]).status, "needs_human_review");
 });

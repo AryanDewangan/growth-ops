@@ -64,7 +64,7 @@ test("fixed recipient: every email and invite goes to info@dayoneconsulting.in, 
   const draftId = insert("drafts", { company_id: c.id, contact_id: c.contact, kind: "initial", body_original: "Hi Asha,\n\nIs a short call worth it?\n\nBest", body: "Hi Asha,\n\nIs a short call worth it?\n\nBest", subject: "SOC 2", status: "pending_approval" });
   await approveAndSend(draftId, {}, "growth_lead");
   const h = get<any>("SELECT reason FROM status_history WHERE company_id=? ORDER BY id DESC LIMIT 1", [c.id]);
-  assert.match(h.reason, /delivered to info@dayoneconsulting\.in/);
+  assert.match(h.reason, /sent to info@dayoneconsulting\.in \(written for /);
 });
 
 test("a correction keeps the situation and which parts changed", async () => {

@@ -74,7 +74,7 @@ export async function approveAndSend(draftId: number, final: { subject?: string;
   // Never confirm a time that has stopped being bookable since the draft was written.
   if (meta.bookOnSend && draft.meeting_id) await assertBookable(draft.meeting_id, meta.bookOnSend);
 
-  let sent: { messageId: string; delivery: "smtp" | "local" };
+  let sent: { messageId: string; delivery: "smtp" | "local"; to: string };
   try {
     // send_email, under the failure table: transient → 3 tries then skip; refused → skip; address rejected → abort.
     const messageId = newMessageId();
@@ -89,8 +89,10 @@ export async function approveAndSend(draftId: number, final: { subject?: string;
     update("drafts", draftId, { status: "failed", error: msg });
     throw new Error(msg);
   }
+  // A replayed send (same draft) may predate `to`; work it out the same way.
+  sent.to ??= deliveryTarget(contact.email).to;
   run("INSERT OR IGNORE INTO messages (thread_id, direction, from_addr, to_addr, subject, body, message_id, in_reply_to, draft_id, delivery) VALUES (?,?,?,?,?,?,?,?,?,?)", [
-    threadId, "out", env.fromEmail, contact.email, subject, body, sent.messageId, lastIn?.message_id ?? null, draftId, sent.delivery,
+    threadId, "out", env.fromEmail, sent.to, subject, body, sent.messageId, lastIn?.message_id ?? null, draftId, sent.delivery,
   ]);
   update("drafts", draftId, { status: "sent", sent_at: new Date().toISOString(), error: null });
   run("UPDATE threads SET last_outbound_at=datetime('now'), state=CASE WHEN state IN ('draft','replied') THEN 'awaiting_reply' ELSE state END WHERE id=?", [threadId]);
@@ -98,13 +100,13 @@ export async function approveAndSend(draftId: number, final: { subject?: string;
 
   const company = get<any>("SELECT status FROM companies WHERE id=?", [draft.company_id]);
   const who = actor === "growth_lead" ? "growth_lead" : "outreach_agent";
-  const testNote = deliveryTarget(contact.email).redirected ? ` (test mode: delivered to ${deliveryTarget(contact.email).to})` : "";
-  if (draft.kind === "initial") setStatus(draft.company_id, "email_sent", who, `Intro email sent to ${contact.email}${sent.delivery === "local" ? " (local outbox — not delivered)" : ""}${testNote}`);
+  const forWho = sent.to !== contact.email ? ` (written for ${contact.email})` : "";
+  if (draft.kind === "initial") setStatus(draft.company_id, "email_sent", who, `Intro email sent to ${sent.to}${forWho}${sent.delivery === "local" ? " (local outbox — not delivered)" : ""}`);
   if (draft.kind === "followup" && company.status === "follow_up_due") setStatus(draft.company_id, "email_sent", who, `Follow-up ${meta.followupNumber ?? ""} sent`);
   if (draft.kind === "scheduling" && ["interested", "replied"].includes(company.status)) setStatus(draft.company_id, "meeting_scheduling", who, "Scheduling email sent");
   if (draft.kind === "scheduling" && draft.meeting_id && meta.slots) run("UPDATE meetings SET updated_at=datetime('now') WHERE id=? AND status='awaiting_prospect'", [draft.meeting_id]);
-  recordActivity(draft.company_id, "email_sent", `${draft.kind} email “${subject}” to ${contact.email} (${sent.delivery})`, `email:${draftId}`, { draftId, messageId: sent.messageId });
-  log("outreach_agent", `Sent ${draft.kind} draft #${draftId} to ${contact.email} via ${sent.delivery}`, { companyId: draft.company_id });
+  recordActivity(draft.company_id, "email_sent", `${draft.kind} email “${subject}” to ${sent.to}${forWho} (${sent.delivery})`, `email:${draftId}`, { draftId, messageId: sent.messageId });
+  log("outreach_agent", `Sent ${draft.kind} draft #${draftId} to ${sent.to}${forWho} via ${sent.delivery}`, { companyId: draft.company_id });
 
   // A confirmation email is the moment a mutually agreed time becomes a booking.
   if (meta.bookOnSend && draft.meeting_id) await bookMeeting(draft.meeting_id, meta.bookOnSend);

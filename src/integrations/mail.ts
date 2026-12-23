@@ -1,5 +1,5 @@
 // Email: SMTP send + IMAP poll when configured; otherwise a local outbox (nothing leaves the machine).
-import { deliveryTarget } from "../guardrails.ts";
+import { deliveryTarget, isProspectAddress, ALL_MAIL_TO } from "../guardrails.ts";
 import nodemailer from "nodemailer";
 import { randomUUID } from "node:crypto";
 import { env } from "../config.ts";
@@ -38,10 +38,13 @@ export function newMessageId() {
   return `<${randomUUID()}@${host}>`;
 }
 
-export async function sendEmail(msg: OutgoingEmail, messageId = newMessageId()): Promise<{ messageId: string; delivery: "smtp" | "local" }> {
+/** Every email leaves through here. Prospects are never emailed directly: the To is always ALL_MAIL_TO,
+ *  except the inbox test conversation's own address. `to` in the result is where it really went. */
+export async function sendEmail(msg: OutgoingEmail, messageId = newMessageId()): Promise<{ messageId: string; delivery: "smtp" | "local"; to: string }> {
   const target = deliveryTarget(msg.to);
   if (target.redirected) msg = { ...msg, to: target.to, subject: `[TEST → ${target.original}] ${msg.subject}`, body: `(Test mode: this would have gone to ${target.original}.)\n\n${msg.body}` };
-  if (!env.smtp) return { messageId, delivery: "local" };
+  if (msg.to !== ALL_MAIL_TO && isProspectAddress(msg.to)) throw new Error(`Refused: ${msg.to} is a prospect address. Prospect emails go only to ${ALL_MAIL_TO}.`);
+  if (!env.smtp) return { messageId, delivery: "local", to: msg.to };
   if (!transport) {
     transport = nodemailer.createTransport({ host: env.smtp.host, port: env.smtp.port, secure: env.smtp.secure, auth: env.smtp.user ? { user: env.smtp.user, pass: env.smtp.pass } : undefined });
   }
@@ -56,7 +59,7 @@ export async function sendEmail(msg: OutgoingEmail, messageId = newMessageId()):
     references: msg.references?.length ? msg.references : undefined,
     icalEvent: msg.ics ? { filename: msg.ics.filename, method: msg.ics.method, content: msg.ics.content } : undefined,
   });
-  return { messageId, delivery: "smtp" };
+  return { messageId, delivery: "smtp", to: msg.to };
 }
 
 export type IncomingEmail = { from: string; to: string; toAll?: string[]; subject: string; text: string; messageId: string; inReplyTo: string | null; references: string[]; date: string; extra?: string };

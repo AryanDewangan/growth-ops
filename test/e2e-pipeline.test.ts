@@ -73,8 +73,8 @@ test("Scan → qualify → contact → draft → approve → send → reply tagg
 
   await approveAndSend(draft.id, {}, "growth_lead");
   const out = get<any>("SELECT m.*, t.id tid FROM messages m JOIN threads t ON t.id=m.thread_id WHERE t.company_id=? AND m.direction='out'", [c.id]);
-  assert.equal(out.to_addr, "rohan@shieldly.example"); // the conversation is with the prospect…
-  assert.match(get<any>("SELECT reason FROM status_history WHERE company_id=? AND to_status='email_sent'", [c.id]).reason, /delivered to info@dayoneconsulting\.in/); // …but the email only reaches the fixed inbox
+  assert.equal(out.to_addr, "info@dayoneconsulting.in"); // the email only reaches the fixed inbox…
+  assert.match(get<any>("SELECT reason FROM status_history WHERE company_id=? AND to_status='email_sent'", [c.id]).reason, /sent to info@dayoneconsulting\.in \(written for rohan@shieldly\.example\)/); // …and says who it was written for
   assert.equal(company().status, "email_sent");
 
   const r = ingestReply({ from: ALL_MAIL_TO, to: "aryan@x.example", subject: `Re: ${out.subject}`, text: "Sounds good, happy to talk next week.", messageId: "<reply-1@x.example>", inReplyTo: out.message_id, references: [], date: new Date().toISOString() });

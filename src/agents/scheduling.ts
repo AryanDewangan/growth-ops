@@ -2,6 +2,7 @@
 // sides agreed to. All constraints are checked in code (scheduling-rules.ts) at offer time
 // and again inside the booking transaction.
 import { all, get, insert, run, update, once, parseJSON, tx } from "../db.ts";
+import { deliveryTarget } from "../guardrails.ts";
 import { getSettings, env } from "../config.ts";
 import { log, NeedsHuman } from "../orchestrator.ts";
 import { setStatus } from "../status.ts";
@@ -181,8 +182,8 @@ export async function bookMeeting(meetingId: number, startIso: string) {
   }
   // Calendars that don't email the invite themselves (local, HighLevel) get the .ics from this app.
   if (!cal || !cal.sendsInvite) {
-    const ics = buildIcs({ uid: `meeting-${meetingId}-${Date.parse(startIso)}@sprinto-growth-ops`, title, startUtc: startIso, endUtc: endIso, organizer: getSettings().growthLeadEmail, organizerName: getSettings().growthLeadName, attendees: [attendee], description });
-    let result: { messageId: string };
+    const ics = buildIcs({ uid: `meeting-${meetingId}-${Date.parse(startIso)}@sprinto-growth-ops`, title, startUtc: startIso, endUtc: endIso, organizer: getSettings().growthLeadEmail, organizerName: getSettings().growthLeadName, attendees: [deliveryTarget(attendee).to], description });
+    let result: { messageId: string; delivery: "smtp" | "local"; to: string };
     try {
       // The invite is part of book_meeting: a rejected address aborts this prospect.
       ({ result } = await once(`invite:${k}`, "calendar_invite", () => underTable("book_meeting", () => sendEmail({ to: attendee, threadId: m0.thread_id ?? null, subject: `Invitation: ${title} — ${formatIst(startIso)}`, body: `${description}\n\nWhen: ${formatIst(startIso, cfg.durationMinutes)}`, ics: { filename: "invite.ics", content: ics, method: "REQUEST" } }, newMessageId())), { canRetry: notYetDelivered }));
@@ -192,7 +193,7 @@ export async function bookMeeting(meetingId: number, startIso: string) {
       throw e;
     }
     update("meetings", meetingId, { invite_sent: 1 });
-    if (m0.thread_id) run("INSERT OR IGNORE INTO messages (thread_id, direction, from_addr, to_addr, subject, body, message_id, delivery) VALUES (?,?,?,?,?,?,?,?)", [m0.thread_id, "out", env.fromEmail, attendee, `Invitation: ${title}`, `Calendar invite (.ics) for ${formatIst(startIso)}`, result.messageId, result.delivery]);
+    if (m0.thread_id) run("INSERT OR IGNORE INTO messages (thread_id, direction, from_addr, to_addr, subject, body, message_id, delivery) VALUES (?,?,?,?,?,?,?,?)", [m0.thread_id, "out", env.fromEmail, result.to ?? deliveryTarget(attendee).to, `Invitation: ${title}`, `Calendar invite (.ics) for ${formatIst(startIso)}`, result.messageId, result.delivery]);
   }
   const st = get<any>("SELECT status FROM companies WHERE id=?", [m0.company_id]).status;
   if (st !== "meeting_booked") {
