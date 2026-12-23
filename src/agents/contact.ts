@@ -123,6 +123,17 @@ async function findContact(ctx: TaskCtx) {
   const id = ctx.companyId!;
   const cc = companyContext(id);
   if (!cc) throw new Permanent("company missing");
+  // Repeat clicks and cut-off runs can leave several searches queued for one company. Run only one:
+  // skip if another search for it finished after this one was queued, or is running now.
+  const dup = get<any>(
+    `SELECT o.id FROM tasks o, tasks me WHERE me.id=? AND o.agent='contact_agent' AND o.company_id=? AND o.id<>me.id
+     AND ((o.status='succeeded' AND o.finished_at >= me.created_at) OR (o.status='running' AND o.id < me.id)) LIMIT 1`,
+    [ctx.task.id, id],
+  );
+  if (dup) {
+    ctx.log(`Skipped: this company was already searched (task ${dup.id}), so no Hunter credits were spent again`);
+    return { skipped: true, duplicateOf: dup.id };
+  }
   const { company } = cc;
   const cfg = getSettings().contact;
   const people: Person[] = [];

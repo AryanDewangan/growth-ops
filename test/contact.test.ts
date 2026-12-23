@@ -14,7 +14,7 @@ const { insert, get } = await import("../src/db.ts");
 const { enqueue, drain } = await import("../src/orchestrator.ts");
 const { classifyTitle, onDomain, searchContactNow } = await import("../src/agents/contact.ts");
 const { enforceWorkWindow } = await import("../src/workWindow.ts");
-const { run } = await import("../src/db.ts");
+const { run, all } = await import("../src/db.ts");
 await import("../src/app.ts");
 process.on("exit", () => rmSync(DB, { force: true }));
 
@@ -108,4 +108,15 @@ test("Search again runs at once, even outside the hour after a Scan", async () =
   } finally {
     enforceWorkWindow(false);
   }
+});
+
+test("leftover repeat searches for one company are skipped, so Hunter is asked only once", async () => {
+  PEOPLE["dup.example"] = { executive: [person("Ivy", "Roe", "Chief Technology Officer", "ivy@dup.example")], senior: [] };
+  const id = insert("companies", { name: "Dup", domain: "dup.example", website: "https://dup.example", status: "icp_qualified" });
+  for (let i = 0; i < 3; i++) enqueue({ agent: "contact_agent", companyId: id, key: `contact:${id}:dup:${i}` });
+  searches.length = 0;
+  await drain(20000);
+  assert.deepEqual(searches.filter((x) => x.startsWith("dup.example")), ["dup.example:executive", "dup.example:senior"], "one search, not three");
+  const out = all<any>("SELECT output FROM tasks WHERE agent='contact_agent' AND company_id=? ORDER BY id", [id]).map((r) => JSON.parse(r.output));
+  assert.equal(out.filter((o) => o?.skipped).length, 2);
 });
