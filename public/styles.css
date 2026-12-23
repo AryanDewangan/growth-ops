@@ -1,10 +1,10 @@
 /* Sprinto Growth Ops: dark frame, icon rail, rounded light panel, violet data accent. */
 :root {
-  --frame: #ebebf2;          /* light rail around the panel */
-  --rail-ink: #5d5d6c;
-  --rail-hover: #15151a;
-  --rail-rule: #d3d3de;
-  --frame-glow: rgba(124, 77, 234, .07);
+  --frame: #2a2140;          /* side rail: the dark theme's deep purple, in both themes */
+  --rail-ink: #b9aed4;
+  --rail-hover: #ffffff;
+  --rail-rule: #43376a;
+  --frame-glow: rgba(157, 124, 242, .16);
   --bg: #f6f6f9;            /* inset surfaces inside the panel */
   --panel: #ffffff;
   --ink: #15151a;
@@ -35,7 +35,6 @@
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --frame: #0a0a0c; --rail-ink: #b9b9c4; --rail-hover: #ffffff; --rail-rule: #3a3a44; --frame-glow: rgba(255, 255, 255, .07);
   --bg: #1b1b21; --panel: #121216; --ink: #ededf2; --ink-2: #b7b7c3; --ink-3: #85858f; --line: #2a2a32; --line-2: #202027;
   --dark: #2a2140; --dark-2: #382c55; --dark-ink-2: #b9aed4;
   --accent: #9d7cf2; --accent-2: #c9a2fb; --accent-ink: #120c22; --accent-soft: #261d3d; --accent-text: #b79cf7;

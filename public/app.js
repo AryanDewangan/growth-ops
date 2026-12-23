@@ -171,7 +171,6 @@ function ThemeSwitch() {
   const flip = () => {
     const t = dark ? "light" : "dark";
     document.documentElement.dataset.theme = t;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "dark" ? "#0a0a0c" : "#ebebf2");
     try { localStorage.setItem("theme", t); } catch {}
     setDark(!dark);
   };

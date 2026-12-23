@@ -3,13 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#ebebf2" />
+  <meta name="theme-color" content="#2a2140" />
   <script>
     (function () {
       var t = "light";
       try { t = localStorage.getItem("theme") === "dark" ? "dark" : "light"; } catch (e) {}
       document.documentElement.dataset.theme = t;
-      document.querySelector('meta[name="theme-color"]').content = t === "dark" ? "#0a0a0c" : "#ebebf2";
     })();
   </script>
   <title>Sprinto Growth Ops</title>
